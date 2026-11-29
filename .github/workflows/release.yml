@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build
         run: bash build.sh out
-      - name: Test: Asterisk loads the module
+      - name: Check that Asterisk loads the module
         run: |
           apt-get install -y -qq --no-install-recommends asterisk libbcg729-0 >/dev/null
           mod_dir="$(dirname "$(find /usr/lib -name codec_ulaw.so | head -1)")"
