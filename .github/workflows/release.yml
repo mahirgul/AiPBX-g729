@@ -40,7 +40,7 @@ jobs:
           asterisk -rx 'core show translation' | grep -qi g729
       - uses: actions/upload-artifact@v4
         with:
-          name: g729-${{ matrix.image }}-${{ runner.arch }}
+          name: g729-ubuntu2604-${{ runner.arch }}
           path: out/*
 
   release:
