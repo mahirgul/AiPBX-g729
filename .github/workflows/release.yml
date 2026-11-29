@@ -19,7 +19,12 @@ jobs:
     container: ${{ matrix.image }}
     steps:
       - name: Prepare
-        run: apt-get update -qq && apt-get install -y -qq git ca-certificates >/dev/null
+        run: |
+          # archive.ubuntu.com is not always reachable from runners; use a mirror.
+          sed -i -E 's#https?://(archive|security)\.ubuntu\.com/ubuntu#http://mirrors.edge.kernel.org/ubuntu#g' \
+            /etc/apt/sources.list.d/*.sources /etc/apt/sources.list 2>/dev/null || true
+          echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80retries
+          apt-get update -qq && apt-get install -y -qq git ca-certificates >/dev/null
       - uses: actions/checkout@v4
       - name: Build
         run: bash build.sh out
