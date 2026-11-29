@@ -1,0 +1,16 @@
+AiPBX-g729 distributes binaries built from third-party free software:
+
+asterisk-g72x — Copyright (C) Arkadi Shishlov and contributors
+  https://github.com/arkadijs/asterisk-g72x
+  License: GPL-3.0-or-later
+  Source for the binaries: the commit named in build.sh (COMMIT=...).
+
+bcg729 — Copyright (C) 2011-2019 Belledonne Communications, Grenoble, France
+  https://github.com/BelledonneCommunications/bcg729
+  License: GPL-3.0-or-later
+  Linked dynamically; supplied by the Debian/Ubuntu package libbcg729-0,
+  whose source is available from the distribution.
+
+The binaries are built unmodified with build.sh from this repository, against
+the Asterisk development headers of the distribution package (asterisk-dev).
+The text of the GNU General Public License version 3 is in LICENSE.

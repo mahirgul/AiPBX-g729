@@ -1,0 +1,69 @@
+name: build and release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+        image: ['ubuntu:26.04', 'debian:13']
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.image }}
+    steps:
+      - name: Prepare
+        run: apt-get update -qq && apt-get install -y -qq git ca-certificates >/dev/null
+      - uses: actions/checkout@v4
+      - name: Build
+        run: bash build.sh out
+      - name: Test: Asterisk loads the module
+        run: |
+          apt-get install -y -qq --no-install-recommends asterisk libbcg729-0 >/dev/null
+          mod_dir="$(dirname "$(find /usr/lib -name codec_ulaw.so | head -1)")"
+          install -m 0755 out/*.so "$mod_dir/codec_g729.so"
+          asterisk -U asterisk -C /etc/asterisk/asterisk.conf >/dev/null 2>&1 &
+          for i in $(seq 1 30); do asterisk -rx 'core waitfullybooted' >/dev/null 2>&1 && break; sleep 1; done
+          asterisk -rx 'module show like codec_g729' | tee /tmp/mod.txt
+          grep -q codec_g729 /tmp/mod.txt
+          asterisk -rx 'core show translation' | grep -qi g729
+      - uses: actions/upload-artifact@v4
+        with:
+          name: g729-${{ matrix.image }}-${{ runner.arch }}
+          path: out/*
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Manifest, checksums, signature
+        env:
+          SIGN_KEY: ${{ secrets.G729_SIGN_KEY }}
+        run: |
+          cd dist
+          cat *.manifest | sort > MANIFEST.tsv
+          rm -f *.manifest
+          sha256sum *.so MANIFEST.tsv > SHA256SUMS
+          printf '%s' "$SIGN_KEY" > /tmp/sign.pem
+          openssl pkeyutl -sign -rawin -inkey /tmp/sign.pem -in SHA256SUMS -out SHA256SUMS.sig
+          rm -f /tmp/sign.pem
+          openssl pkeyutl -verify -rawin -pubin -inkey ../signing-public.pem -in SHA256SUMS -sigfile SHA256SUMS.sig
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          [ "${GITHUB_REF_TYPE}" = tag ] || tag="build-$(date -u +%Y%m%d-%H%M)"
+          gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" \
+            --title "$tag" --notes "Prebuilt codec_g729.so. See README for verification." --latest
