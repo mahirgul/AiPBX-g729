@@ -1,7 +1,7 @@
 # AiPBX-g729
 
 Prebuilt **G.729** codec module (`codec_g729.so`) for the Asterisk that
-[AiPBX](https://github.com/mahirgul/AiPBX) installs on Ubuntu and Debian
+[AiPBX](https://github.com/mahirgul/AiPBX) installs on Ubuntu
 (x86-64 and ARM64).
 
 Asterisk does not ship G.729. Building the module needs a compiler and the
@@ -33,7 +33,10 @@ Asterisk module only loads into the Asterisk it was built for.
 | System | Architectures |
 |---|---|
 | Ubuntu 26.04 | amd64, arm64 |
-| Debian 13 | amd64, arm64 |
+
+Debian 13 (stable) has no Asterisk package at all (Asterisk is only in
+Debian testing/unstable), so there is nothing to build against there. A build
+will be added when the distribution ships one.
 
 Each release has `codec_g729-<os><version>-<arch>.so`, `MANIFEST.tsv`
 (Asterisk package version each file was built for), `SHA256SUMS` and
