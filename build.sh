@@ -27,7 +27,7 @@ apt-get install -y -qq --no-install-recommends gcc git ca-certificates libc6-dev
 . /etc/os-release
 arch="$(dpkg --print-architecture)"
 ast_version="$(dpkg-query -W -f='${Version}' asterisk-dev)"
-file="codec_g729-${ID}${VERSION_ID}-${arch}.so"
+file="codec_g729-${ID}${VERSION_ID:-rolling}-${arch}.so"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -40,6 +40,6 @@ gcc -shared -fPIC -O2 -DG72X_ASTERISK=220 -DG72X_BCG729 -DG72X_9 \
     -o "$OUT/$file" -lbcg729
 strip --strip-unneeded "$OUT/$file"
 
-printf '%s\t%s\t%s\t%s\t%s\n' "$ast_version" "$ID" "$VERSION_ID" "$arch" "$file" \
+printf '%s\t%s\t%s\t%s\t%s\n' "$ast_version" "$ID" "${VERSION_ID:-rolling}" "$arch" "$file" \
     > "$OUT/$file.manifest"
 echo "built $file for Asterisk $ast_version"
