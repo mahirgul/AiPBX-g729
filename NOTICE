@@ -1,16 +1,17 @@
-AiPBX-g729 distributes binaries built from third-party free software:
+AiPBX-g729 distributes source code and prebuilt binaries derived from and
+bundling the following free software under GPL-3.0-or-later:
 
-asterisk-g72x — Copyright (C) Arkadi Shishlov and contributors
-  https://github.com/arkadijs/asterisk-g72x
-  License: GPL-3.0-or-later
-  Source for the binaries: the commit named in build.sh (COMMIT=...).
+1. asterisk-g72x — Copyright (C) Arkadi Shishlov and contributors
+   https://github.com/arkadijs/asterisk-g72x (derived from commit 5106838f)
+   License: GPL-3.0-or-later
+   Hardened and simplified for Asterisk 18/20/22 + Bcg729 in codecs/codec_g729.c
+   and codecs/g729_core.h by Mahir Gul and AiPBX Contributors.
 
-bcg729 — Copyright (C) 2011-2019 Belledonne Communications, Grenoble, France
-  https://github.com/BelledonneCommunications/bcg729
-  License: GPL-3.0-or-later
-  Linked dynamically; supplied by the Debian/Ubuntu package libbcg729-0,
-  whose source is available from the distribution.
+2. bcg729 — Copyright (C) 2011-2019 Belledonne Communications SARL, Grenoble, France
+   https://github.com/BelledonneCommunications/bcg729
+   Version: 1.1.2 (commit fb19581, unmodified in third_party/bcg729/)
+   License: GPL-3.0-or-later (see third_party/bcg729/LICENSE.txt)
+   Compiled statically into codec_g729.so with hidden symbol visibility so no
+   runtime libbcg729-0 package is required and no symbols collide in Asterisk.
 
-The binaries are built unmodified with build.sh from this repository, against
-the Asterisk development headers of the distribution package (asterisk-dev).
-The text of the GNU General Public License version 3 is in LICENSE.
+The full text of the GNU General Public License version 3 is in LICENSE.

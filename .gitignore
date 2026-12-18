@@ -1,0 +1,7 @@
+*.o
+*.so
+out/
+dist/
+tests/test_codec_g729
+tests/test_codec_g729_asan
+tests/.asan/

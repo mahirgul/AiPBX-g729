@@ -1,12 +1,14 @@
 name: build and release
 
 on:
-  workflow_dispatch:
   push:
+    branches: [main]
     tags: ['v*']
+  pull_request:
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -24,28 +26,36 @@ jobs:
           sed -i -E 's#https?://(archive|security)\.ubuntu\.com/ubuntu#http://mirrors.edge.kernel.org/ubuntu#g' \
             /etc/apt/sources.list.d/*.sources /etc/apt/sources.list 2>/dev/null || true
           echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80retries
-          apt-get update -qq && apt-get install -y -qq git ca-certificates >/dev/null
+          apt-get update -qq && apt-get install -y -qq git ca-certificates gcc make libc6-dev >/dev/null
       - uses: actions/checkout@v4
+      - name: Run unit & sanitizer tests
+        run: make test test-asan
       - name: Build
         run: bash build.sh out
-      - name: Check that Asterisk loads the module
+      - name: Check that Asterisk loads the self-contained module
         run: |
-          apt-get install -y -qq --no-install-recommends asterisk libbcg729-0 >/dev/null
+          # Intentionally do NOT install libbcg729-0 to prove the module is self-contained.
+          apt-get install -y -qq --no-install-recommends asterisk >/dev/null
           mod_dir="$(dirname "$(find /usr/lib -name codec_ulaw.so | head -1)")"
           install -m 0755 out/*.so "$mod_dir/codec_g729.so"
           asterisk -U asterisk -C /etc/asterisk/asterisk.conf >/dev/null 2>&1 &
           for i in $(seq 1 30); do asterisk -rx 'core waitfullybooted' >/dev/null 2>&1 && break; sleep 1; done
           asterisk -rx 'module show like codec_g729' | tee /tmp/mod.txt
-          grep -q codec_g729 /tmp/mod.txt
+          grep -E '^codec_g729\.so[[:space:]].*[[:space:]]Running[[:space:]]' /tmp/mod.txt
           asterisk -rx 'core show translation' | grep -qi g729
+          asterisk -rx 'g729 show stats' | tee /tmp/stats.txt
+          grep -q 'Bcg729 1.1.2' /tmp/stats.txt
       - uses: actions/upload-artifact@v4
         with:
           name: g729-ubuntu2604-${{ runner.arch }}
           path: out/*
 
   release:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -71,4 +81,4 @@ jobs:
           tag="${GITHUB_REF_NAME}"
           [ "${GITHUB_REF_TYPE}" = tag ] || tag="build-$(date -u +%Y%m%d-%H%M)"
           gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" \
-            --title "$tag" --notes "Prebuilt codec_g729.so. See README for verification." --latest
+            --title "$tag" --notes "Prebuilt hardened codec_g729.so (bundled Bcg729 1.1.2). See README for verification." --latest
