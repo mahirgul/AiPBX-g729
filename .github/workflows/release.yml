@@ -59,17 +59,21 @@ jobs:
           [ "${#sos[@]}" -eq 1 ] || { echo "expected 1 .so in out/, got ${#sos[@]}" >&2; exit 1; }
           so="${sos[0]}"
 
-          # Verify self-contained ELF: only libc.so.6 NEEDED, Full RELRO (BIND_NOW), zero exported symbols.
-          needed="$(readelf -d "$so" | awk '/\(NEEDED\)/ { print $NF }')"
+          # Verify self-contained ELF: only libc.so.6 (and arch ld-linux on arm64) NEEDED,
+          # Full RELRO (BIND_NOW), zero exported symbols.
+          dyn="$(readelf -d "$so")"
+          needed="$(awk '/\(NEEDED\)/ { print $NF }' <<<"$dyn")"
           echo "NEEDED: $needed"
-          [ "$needed" = "[libc.so.6]" ] || { echo "unexpected NEEDED libraries: $needed" >&2; exit 1; }
-          readelf -d "$so" | grep -q 'BIND_NOW' || { echo "missing Full RELRO (BIND_NOW)" >&2; exit 1; }
+          grep -Fx '[libc.so.6]' <<<"$needed" >/dev/null
+          unexpected="$(grep -Ev '^\[(libc\.so\.6|ld-linux-[a-z0-9_-]+\.so\.[0-9]+)\]$' <<<"$needed" || true)"
+          [ -z "$unexpected" ] || { echo "unexpected NEEDED libraries: $unexpected" >&2; exit 1; }
+          grep -F 'BIND_NOW' <<<"$dyn" >/dev/null || { echo "missing Full RELRO (BIND_NOW)" >&2; exit 1; }
           exported="$(nm -D --defined-only "$so" | awk 'NF')"
           [ -z "$exported" ] || { echo "unexpected exported symbols: $exported" >&2; exit 1; }
 
           # Intentionally do NOT install libbcg729-0 to prove the module is self-contained.
           apt-get install -y -qq --no-install-recommends asterisk >/dev/null
-          if dpkg-query -W -f='${db:Status-Status}' libbcg729-0 2>/dev/null | grep -qx installed; then
+          if [ "$(dpkg-query -W -f='${db:Status-Status}' libbcg729-0 2>/dev/null || true)" = "installed" ]; then
             echo "libbcg729-0 unexpectedly installed in CI test container" >&2
             exit 1
           fi
@@ -81,7 +85,7 @@ jobs:
           [ "$man_ver" = "$ast_mod_ver" ] || { echo "manifest version $man_ver != asterisk-modules $ast_mod_ver" >&2; exit 1; }
           [ "$man_gen" = "2" ] || { echo "unexpected manifest module_gen: $man_gen" >&2; exit 1; }
 
-          mod_dir="$(dirname "$(find /usr/lib -name codec_ulaw.so | head -1)")"
+          mod_dir="$(dirname "$(find /usr/lib -name codec_ulaw.so -print -quit)")"
           install -m 0755 "$so" "$mod_dir/codec_g729.so"
 
           work="$(mktemp -d /tmp/g729-smoke.XXXXXX)"
@@ -102,9 +106,9 @@ jobs:
 
           asterisk -rx 'module show like codec_g729' | tee "$work/mod.txt"
           grep -E '^codec_g729\.so[[:space:]].*[[:space:]]Running[[:space:]]' "$work/mod.txt"
-          asterisk -rx 'core show translation' | grep -qi g729
+          asterisk -rx 'core show translation' | grep -i g729 >/dev/null
           asterisk -rx 'g729 show stats' | tee "$work/stats-init.txt"
-          grep -q 'Bcg729 1.1.2' "$work/stats-init.txt"
+          grep -F 'Bcg729 1.1.2' "$work/stats-init.txt" >/dev/null
 
           # Generate 1 s of 8 kHz signed linear 1 kHz sine wave and run real Asterisk transcode roundtrips.
           python3 - "$work/in.sln" <<'PY'
