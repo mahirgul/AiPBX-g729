@@ -32,6 +32,8 @@ module unload/reload) without `libbcg729-0`, and publishes releases (including
    - Checks `malloc()` inside all bundled `initBcg729*` allocators and `initBcg729EncoderChannel()` / `initBcg729DecoderChannel()` for `NULL`, rolling back every registered translator and CLI command on partial `load_module()` failure.
 7. **Bundled Bcg729 1.1.2 (`-O3 -flto -fwrapv`, Full RELRO, hidden symbols):**
    - Includes the upstream `LP2LSPConversion` division-by-zero fix (v1.1.2) plus targeted AiPBX fixes for Annex B CNG spikes, `PhiScaling` underflow, `countLeadingZeros` non-positive inputs, OOM checks, and C UB (`-fsanitize=address,undefined` clean) while preserving bit-exact ITU-T G.729A/B speech interoperability; ~28% faster transcoding than distro `-O2` `libbcg729-0`, zero external `libbcg729-0` runtime dependency, and zero exported `bcg729` symbols (`codecs/codec_g729.map`).
+8. **Steady-tone LP synthesis overflow recovery & encoder taming (ITU-T G.729 §3.9.2–3.9.3, §4.1.6):**
+   - Incorporates LP synthesis overflow excitation scaling and encoder taming (derived from [`BelledonneCommunications/bcg729` PR #24](https://github.com/BelledonneCommunications/bcg729/pull/24) by Mustafa Gökçe, hardened with UB-safe 64-bit arithmetic) so continuous PBX dial/ringback/busy/IVR tones and tone transitions never lock the decoder into clipping limit cycles (0/200 lost tones vs 41/200 in stock Bcg729, 0 clipped samples on 3300→700 Hz overflow stress), while keeping bit-exact speech interoperability.
 
 ## What is in it
 

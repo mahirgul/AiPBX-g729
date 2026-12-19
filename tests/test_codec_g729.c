@@ -500,7 +500,7 @@ static void test_active_to_sid_cng_spike_regression(void)
 			exc[i] = (word16_t)(((int32_t)(fuzz_rng_next(&rng) % 30001)) - 15000);
 		}
 		memset(exc + L_PAST_EXCITATION, 0, L_FRAME * sizeof(word16_t));
-		computeComfortNoiseExcitationVector(2 /* SIDGainCodebook[0] = 0.25 in Q3 */, &seed, exc + L_PAST_EXCITATION);
+		computeComfortNoiseExcitationVector(2 /* SIDGainCodebook[0] = 0.25 in Q3 */, &seed, exc + L_PAST_EXCITATION, NULL, NULL);
 		for (i = 0; i < L_FRAME; i++) {
 			int a = exc[L_PAST_EXCITATION + i] < 0 ? -(int)exc[L_PAST_EXCITATION + i] : (int)exc[L_PAST_EXCITATION + i];
 			if (a > max_exc) {
@@ -790,6 +790,75 @@ static void test_adversarial_fuzz(void)
 	closeBcg729EncoderChannel(enc1);
 }
 
+static void test_steady_tone_taming_and_lp_overflow(void)
+{
+	/* Verify ITU-T G.729 §4.1.6 LP synthesis overflow recovery and §3.9.2/3.9.3
+	 * encoder taming prevent decoder lock-up on steady PBX tones (425/700/800 Hz).
+	 */
+	static const double tone_freqs[] = { 425.0, 700.0, 800.0 };
+	static const double lead_freqs[] = { 3300.0, 2100.0, 1400.0 };
+	const double pi = 3.14159265358979323846;
+	const double target_dbfs = -12.0;
+	const double amp = 32767.0 * pow(10.0, target_dbfs / 20.0);
+	size_t c;
+
+	for (c = 0; c < sizeof(tone_freqs) / sizeof(tone_freqs[0]); c++) {
+		bcg729EncoderChannelContextStruct *enc = initBcg729EncoderChannel(0);
+		bcg729DecoderChannelContextStruct *dec = initBcg729DecoderChannel();
+		int16_t in_pcm[80];
+		int16_t out_pcm[80];
+		uint8_t wire[10];
+		uint8_t len = 0;
+		double real = 0.0, imag = 0.0;
+		int clipped = 0;
+		int frame, i;
+
+		assert(enc != NULL && dec != NULL);
+
+		/* 1 second high-frequency lead-in (100 frames) */
+		for (frame = 0; frame < 100; frame++) {
+			for (i = 0; i < 80; i++) {
+				int idx = frame * 80 + i;
+				in_pcm[i] = (int16_t)lrint(amp * sin(2.0 * pi * lead_freqs[c] * (double)idx / 8000.0));
+			}
+			bcg729Encoder(enc, in_pcm, wire, &len);
+			assert(len == 10);
+			bcg729Decoder(dec, wire, len, 0, 0, 0, out_pcm);
+		}
+
+		/* 3 seconds steady target tone (300 frames); measure last 1 second */
+		for (frame = 0; frame < 300; frame++) {
+			for (i = 0; i < 80; i++) {
+				int idx = frame * 80 + i;
+				in_pcm[i] = (int16_t)lrint(amp * sin(2.0 * pi * tone_freqs[c] * (double)idx / 8000.0));
+			}
+			bcg729Encoder(enc, in_pcm, wire, &len);
+			assert(len == 10);
+			bcg729Decoder(dec, wire, len, 0, 0, 0, out_pcm);
+			if (frame >= 200) {
+				for (i = 0; i < 80; i++) {
+					int idx = (frame - 200) * 80 + i;
+					double angle = 2.0 * pi * tone_freqs[c] * (double)idx / 8000.0;
+					real += (double)out_pcm[i] * cos(angle);
+					imag -= (double)out_pcm[i] * sin(angle);
+					if (out_pcm[i] >= 32767 || out_pcm[i] <= -32768) {
+						clipped++;
+					}
+				}
+			}
+		}
+
+		{
+			double level = 20.0 * log10(sqrt(real * real + imag * imag) * 2.0 / 8000.0 / 32767.0 + 1e-12);
+			assert(fabs(level - target_dbfs) < 2.0);
+			assert(clipped == 0);
+		}
+
+		closeBcg729EncoderChannel(enc);
+		closeBcg729DecoderChannel(dec);
+	}
+}
+
 int main(void)
 {
 	test_roundtrip_speech();
@@ -802,6 +871,7 @@ int main(void)
 	test_active_to_sid_cng_spike_regression();
 	test_bcg729_dsp_regressions();
 	test_adversarial_fuzz();
+	test_steady_tone_taming_and_lp_overflow();
 	printf("All G.729 core, Bcg729 1.1.2 regression, interop & fuzz tests passed.\n");
 	return 0;
 }

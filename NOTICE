@@ -15,12 +15,18 @@ bundling the following free software under GPL-3.0-or-later:
    https://github.com/BelledonneCommunications/bcg729
    Derived from version 1.1.2 (commit fb19581) in third_party/bcg729/
    License: GPL-3.0-or-later (see third_party/bcg729/LICENSE.txt)
+   Includes LP synthesis filter overflow excitation scaling (ITU-T G.729 §4.1.6)
+   and encoder taming procedure (ITU-T G.729 §3.9.2-3.9.3):
+   Copyright (C) 2026 Mustafa Gökçe
+   https://github.com/BelledonneCommunications/bcg729/pull/24
+   License: GPL-3.0-or-later
    Modified 2026 by Mahir Gul and AiPBX Contributors: targeted stability and
    memory/UB fixes (OOM NULL checks in initBcg729* allocators, Annex B CNG
    SUB64 truncation / Ea overflow / Ei reset / excitation saturation, fixed
    codebook PhiScaling underflow guard, countLeadingZeros non-positive guard,
-   and C undefined-behavior cleanup for full ASan/UBSan verification) while
-   preserving bit-exact ITU-T G.729A/B speech interoperability.
+   64-bit UB-safe arithmetic for LP synthesis overflow recovery and encoder
+   taming, and C undefined-behavior cleanup for full ASan/UBSan verification)
+   while preserving bit-exact ITU-T G.729A/B speech interoperability.
    Compiled statically into codec_g729.so with hidden symbol visibility so no
    runtime libbcg729-0 package is required and no symbols collide in Asterisk.
 
