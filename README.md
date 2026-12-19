@@ -44,10 +44,117 @@ module unload/reload) without `libbcg729-0`, and publishes releases (including
 
 No licence key and no Intel IPP are used. The G.729 patents expired in 2017.
 
-On a modern CPU core, bundled Bcg729 (`-O3 -flto`) encodes+decodes at ~18 µs per
+On a modern CPU core, bundled Bcg729 (`-O3 -flto`) encodes+decodes at ~18–20 µs per
 10 ms full-duplex frame (~250–350 practical concurrent transcoded calls per core
 after Asterisk RTP overhead; calls using G.729 on both sides pass through at
 near-zero CPU cost).
+
+## How G.729A/B works
+
+G.729 (**ITU-T G.729**, Annex A reduced-complexity coding, Annex B DTX/CNG) is a
+narrowband **CS-ACELP** (*Conjugate-Structure Algebraic-Code-Excited Linear
+Prediction*) speech codec operating at **8 kHz** and **8.0 kbit/s** (`10` bytes
+per `10 ms` active frame, `2` bytes per Annex B SID comfort-noise frame, `15 ms`
+algorithmic delay including `5 ms` lookahead).
+
+### Asterisk transcoding & framing pipeline
+
+```mermaid
+flowchart LR
+    subgraph TX["Encode Path (slin -> g729)"]
+        direction LR
+        PCM_IN["slin 8 kHz PCM (16-bit, 80 samples / 10 ms)"]
+        APPEND["g729_core_append_slin (bounds-checked <= 8000 samples)"]
+        ENC["bcg729Encoder (CS-ACELP 80 bits / 10 ms)"]
+        RTP_OUT["RTP Payload (10*N B active + opt. 2 B SID)"]
+        PCM_IN --> APPEND --> ENC --> RTP_OUT
+    end
+
+    subgraph RX["Decode Path (g729 -> slin)"]
+        direction LR
+        RTP_IN["RTP Payload (10*N B, 2 B SID, or 0 B erasure)"]
+        PARSE["g729_core_decode_frame (atomic capacity check, RFC 3551 §4.5.6)"]
+        DEC["bcg729Decoder (LP synthesis + §4.1.6 /4 overflow recovery)"]
+        PCM_OUT["slin 8 kHz PCM (80 samples per 10 ms frame)"]
+        RTP_IN --> PARSE --> DEC --> PCM_OUT
+    end
+```
+
+### CS-ACELP encoder & decoder internals
+
+```mermaid
+flowchart TD
+    subgraph Encoder["G.729A/B Encoder (10 ms frame = two 5 ms subframes)"]
+        E1["140 Hz High-Pass Pre-Filter"] --> E2["10th-Order LP Analysis + LSP Quantization (18 bits)"]
+        E2 --> E3["Perceptual Weighting W(z) + Open-Loop Pitch"]
+        E3 --> E4["Adaptive Codebook Fractional Pitch Search (14 bits)"]
+        E4 --> E5["Algebraic Fixed Codebook 4-Pulse Search (34 bits)"]
+        E5 --> E6["Conjugate Gain Quantization + Encoder Taming (14 bits)"]
+        E6 --> E7["Pack 80-bit Active Frame (10 B) or 15-bit SID (2 B)"]
+    end
+
+    subgraph Decoder["G.729A/B Decoder"]
+        D1["Unpack Active (10 B), SID (2 B), or NULL Erasure (PLC/CNG)"]
+        D1 --> D2["LSP Interpolation -> LP Coefficients a_i"]
+        D1 --> D3["Reconstruct Excitation u(n) = g_p*v(n) + g_c*c(n)"]
+        D2 --> D4["LP Synthesis Filter 1 / A(z) (scale u(n)/4 on overflow)"]
+        D3 --> D4
+        D4 --> D5["Adaptive Post-Filter + High-Pass Post-Processing -> PCM"]
+    end
+```
+
+### Bit allocation (10 ms frame)
+
+| Parameter | Subframe 1 (40 samples) | Subframe 2 (40 samples) | Total (bits) |
+|---|---:|---:|---:|
+| Line Spectral Pairs (LSP) | — | — | **18** |
+| Adaptive codebook pitch delay + parity | 8 + 1 | 5 | **14** |
+| Fixed algebraic codebook (positions + signs) | 13 + 4 | 13 + 4 | **34** |
+| Conjugate-structured gains ($\hat{g}_p, \hat{g}_c$) | 7 | 7 | **14** |
+| **Active speech frame total** | | | **80 bits (10 bytes = 8.0 kbit/s)** |
+| **Annex B SID frame (DTX silence)** | | | **15 bits (2 bytes)** |
+
+### Mathematical model
+
+**1. 10th-order Linear Prediction (LP) synthesis filter**
+
+Speech is modeled as an excitation signal $u(n)$ passed through a 10th-order
+all-pole vocal-tract filter whose coefficients $\hat{a}_i$ are interpolated from
+quantized Line Spectral Pairs (LSPs):
+
+$$H(z) = \frac{1}{\hat{A}(z)} = \frac{1}{1 + \sum_{i=1}^{10} \hat{a}_i z^{-i}}, \qquad \hat{s}(n) = u(n) - \sum_{i=1}^{10} \hat{a}_i \hat{s}(n - i)$$
+
+**2. Dual-codebook excitation (adaptive + algebraic fixed)**
+
+Each 5 ms subframe ($N = 40$ samples) combines a pitch-periodic component $v(n)$
+from past excitation with a sparse 4-pulse algebraic innovation $c(n)$:
+
+$$u(n) = \hat{g}_p \, v(n) + \hat{g}_c \, c(n), \qquad c(n) = \sum_{k=0}^{3} s_k \, \delta(n - m_k)$$
+
+where $s_k \in \{-1, +1\}$ are the pulse signs and $m_k \in \{0, \dots, 39\}$ lie
+on four interleaved pulse tracks, enabling fast closed-loop search without
+storing a large waveform codebook.
+
+**3. Perceptual weighting & analysis-by-synthesis**
+
+Rather than minimizing raw sample error, the encoder shapes quantization noise
+under speech formants using a perceptual weighting filter $W(z)$ and minimizes
+weighted squared error across each 40-sample subframe:
+
+$$W(z) = \frac{A(z / \gamma_1)}{A(z / \gamma_2)}, \qquad E = \sum_{n=0}^{39} \left( x_w(n) - \hat{x}_w(n) \right)^2$$
+
+**4. Steady-tone overflow recovery & encoder taming (ITU-T G.729 §3.9.2–3.9.3, §4.1.6)**
+
+Pure periodic PBX tones (dial, ringback, busy, IVR tones) can drive adaptive
+pitch gain $\hat{g}_p \ge 1$ and accumulate resonant energy inside $1/\hat{A}(z)$:
+
+- **Encoder taming:** Maintains a 4-zone excitation error bound $E_{\text{err}}(k)$;
+  whenever $\max_k E_{\text{err}}(k) > \theta_{\text{tame}}$, candidate gains
+  with $\hat{g}_p \ge 0.9999$ are excluded during quantization.
+- **Decoder LP overflow recovery:** If $\hat{s}(n)$ exceeds the 16-bit signed
+  dynamic range during synthesis, the decoder scales the excitation vector down
+  ($u'(n) = u(n) / 4$) and re-runs the LP synthesis filter to recover smoothly
+  instead of locking into a clipping limit cycle.
 
 ## Builds
 
