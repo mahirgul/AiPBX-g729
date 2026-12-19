@@ -35,6 +35,9 @@ bcg729VADChannelContextStruct *initBcg729VADChannel() {
 	int i;
 	/* create the context structure */
 	bcg729VADChannelContextStruct *VADChannelContext = malloc(sizeof(bcg729VADChannelContextStruct));
+	if (!VADChannelContext) {
+		return NULL;
+	}
 	memset(VADChannelContext, 0, sizeof(*VADChannelContext)); /* set meanLSF buffer to 0 */
 	VADChannelContext->frameCount = 0;
 	VADChannelContext->updateCount = 0;
@@ -187,7 +190,10 @@ uint8_t bcg729_vad(bcg729VADChannelContextStruct *VADChannelContext, word32_t re
 	
 	/*** parameters extraction B3.1 ***/
 	/* full band energy Ef (eq B1) = 10*log10(autoCorrelationCoefficient[0]/240), we compute Ef/10 in Q11 */
-	acc = SUB32(g729Log2_Q0Q16(autoCorrelationCoefficients[0]+1), (((int32_t)autoCorrelationCoefficientsScale)<<16)); /* acc = log2(R(0)) in Q16 +1 is to avoid sending 0 to the log function */
+	{
+		word32_t r0Safe = (autoCorrelationCoefficients[0] < MAXINT32) ? (autoCorrelationCoefficients[0] + 1) : MAXINT32;
+		acc = SUB32(g729Log2_Q0Q16(r0Safe), SHL32((word32_t)autoCorrelationCoefficientsScale, 16)); /* acc = log2(R(0)) in Q16 +1 is to avoid sending 0 to the log function */
+	}
 	acc = SHR32(SUB32(acc, LOG2_240_Q16),1); /* acc = log2(R(0)/240) in Q15 */
 	acc = MULT16_32_Q15(INV_LOG2_10_Q15, acc); /* acc Ef in Q15 */
 	Ef = (word16_t)(PSHR(acc,4));
@@ -196,14 +202,23 @@ uint8_t bcg729_vad(bcg729VADChannelContextStruct *VADChannelContext, word32_t re
 	VADChannelContext->EfBuffer[(VADChannelContext->frameCount)%N0] = Ef;
 
 	/* low band energy El (eq B2)/10 in Q11 */
-	acc=MULT16_32_Q15(lowBandFilter[0], autoCorrelationCoefficients[0]);
-	for (i=1; i<NB_LSP_COEFF+3; i++) {
-		acc = MAC16_32_Q14(acc, lowBandFilter[i], autoCorrelationCoefficients[i]);
+	{
+		word64_t acc64 = MULT16_32_Q15(lowBandFilter[0], autoCorrelationCoefficients[0]);
+		word32_t extraLogShift = 0;
+		for (i=1; i<NB_LSP_COEFF+3; i++) {
+			acc64 = ADD64(acc64, MULT16_32_Q14(lowBandFilter[i], autoCorrelationCoefficients[i]));
+		}
+		if (acc64 <= 0) { /* we cannot compute the log of a negative or zero value: as done in ITU code (annex C+), set it to a tiny number(2^-16) */
+			acc = 1;
+		} else {
+			while (acc64 > MAXINT32) {
+				acc64 = SHR64(acc64, 1);
+				extraLogShift++;
+			}
+			acc = (word32_t)acc64;
+		}
+		acc = SUB32(ADD32(g729Log2_Q0Q16(acc), SHL32(extraLogShift, 16)), SHL32((word32_t)autoCorrelationCoefficientsScale, 16)); /* acc = log2(htRh) in Q16*/
 	}
-	if (acc<=0) { // we cannot compute the log of a negative or zero value: as done in ITU code (annex C+), set it to a tiny number(2^-16)
-		acc = 1;
-	}
-	acc = SUB32(g729Log2_Q0Q16(acc), (((int32_t)autoCorrelationCoefficientsScale)<<16)); /* acc = log2(htRh) in Q16*/
 	acc = SHR32(SUB32(acc, LOG2_240_Q16),1); /* acc = log2(htRh/240) in Q15 */
 	acc = MULT16_32_Q15(INV_LOG2_10_Q15, acc); /* acc El in Q15 */
 	El = (word16_t)(PSHR(acc,4));

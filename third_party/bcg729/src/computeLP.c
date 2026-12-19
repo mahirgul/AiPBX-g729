@@ -69,13 +69,32 @@ void autoCorrelation2LP(word32_t autoCorrelationCoefficients[], word16_t LPCoeff
 	int i,j;
 
 	/* init */
+	if (autoCorrelationCoefficients[0] == 0) {
+		for (i=0; i<NB_LSP_COEFF; i++) {
+			LPCoefficientsQ12[i] = 0;
+			reflectionCoefficients[i] = 0;
+		}
+		*residualEnergy = 0;
+		return;
+	}
 	LPCoefficients[0] = ONE_IN_Q27;
 	LPCoefficients[1] = -DIV32_32_Q27(autoCorrelationCoefficients[1], autoCorrelationCoefficients[0]); /* result in Q27(but<1) */
 	reflectionCoefficients[0] = SSHL(LPCoefficients[1],4); /* k[0] is -r1/r0 in Q31 */
 	/* E = r0(1 - a[1]^2) in Q31 */
-	E = MULT32_32_Q31(autoCorrelationCoefficients[0], SUB32(ONE_IN_Q31, MULT32_32_Q23(LPCoefficients[1], LPCoefficients[1]))); /* LPCoefficient[1] is in Q27, using a Q23 operation will result in a Q31 variable */
+	{
+		word64_t a1sq = SHR64(MULT32_32(LPCoefficients[1], LPCoefficients[1]), 23);
+		E = (a1sq >= ONE_IN_Q31) ? 0 : MULT32_32_Q31(autoCorrelationCoefficients[0], SUB32(ONE_IN_Q31, (word32_t)a1sq)); /* LPCoefficient[1] is in Q27, using a Q23 operation will result in a Q31 variable */
+	}
 	
 	for (i=2; i<NB_LSP_COEFF+1; i++) {
+		if (E <= 0) {
+			for (j=i; j<NB_LSP_COEFF+1; j++) {
+				LPCoefficients[j] = 0;
+				reflectionCoefficients[j-1] = 0;
+			}
+			E = 0;
+			break;
+		}
 		/* update the previousIterationLPCoefficients needed for this one */
 		for (j=1; j<i; j++) {
 			previousIterationLPCoefficients[j] = LPCoefficients[j];
@@ -98,7 +117,10 @@ void autoCorrelation2LP(word32_t autoCorrelationCoefficients[], word16_t LPCoeff
 			LPCoefficients[j] = MAC32_32_Q31(LPCoefficients[j], LPCoefficients[i], previousIterationLPCoefficients[i-j]); /*LPCoefficients in Q27 except for LPCoefficients[i] in Q31 */
 		}
 		/* E *=(1-a[i]^2)                                                          */
-		E = MULT32_32_Q31(E, SUB32(ONE_IN_Q31, MULT32_32_Q31(LPCoefficients[i], LPCoefficients[i]))); /* all in Q31 */
+		{
+			word64_t aisq = SHR64(MULT32_32(LPCoefficients[i], LPCoefficients[i]), 31);
+			E = (aisq >= ONE_IN_Q31) ? 0 : MULT32_32_Q31(E, SUB32(ONE_IN_Q31, (word32_t)aisq)); /* all in Q31 */
+		}
 		/* set LPCoefficients[i] from Q31 to Q27 */
 		LPCoefficients[i] = SHR(LPCoefficients[i], 4);
 	}

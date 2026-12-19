@@ -56,7 +56,7 @@ void noiseLSPQuantization(word16_t previousqLSF[MA_MAX_K][NB_LSP_COEFF], word16_
 	word16_t weightsThreshold[NB_LSP_COEFF]; /* store in Q13 the threshold used to compute the weights */
 	word16_t L1index[L0_RANGE];
 	word16_t L2index[L0_RANGE];
-	uword32_t weightedMeanSquareError[L0_RANGE];
+	uint64_t weightedMeanSquareError[L0_RANGE];
 	word16_t quantizerOutput[NB_LSP_COEFF];
 	word16_t qLSF[NB_LSP_COEFF];
 
@@ -86,7 +86,7 @@ void noiseLSPQuantization(word16_t previousqLSF[MA_MAX_K][NB_LSP_COEFF], word16_
 	for (L0=0; L0<L0_RANGE; L0++) {
 		/* compute the target Vector (l) to be quantized as in spec 3.2.4 eq23 */
 		word16_t targetVector[NB_LSP_COEFF]; /* vector to be quantized in Q13 */
-		word32_t meanSquareDiff = MAXINT32;
+		word64_t meanSquareDiff = MAXINT64;
 		word16_t quantizedVector[NB_LSP_COEFF]; /* in Q13, the current state of quantized vector */
 
 		for (i=0; i<NB_LSP_COEFF; i++) {
@@ -99,10 +99,10 @@ void noiseLSPQuantization(word16_t previousqLSF[MA_MAX_K][NB_LSP_COEFF], word16_
 
 		/* find closest match for predictionError (minimize mean square diff) in L1 subset codebook: 32 entries from L1 codebook */
 		for (i=0; i<NOISE_L1_RANGE; i++) {
-			word32_t acc = 0;
+			word64_t acc = 0;
 			for (j=0; j<NB_LSP_COEFF; j++) {
 				word16_t difftargetVectorL1 = SATURATE(SUB32(targetVector[j], L1[L1SubsetIndex[i]][j]), MAXINT16);
-				acc = MAC16_16(acc, difftargetVectorL1, difftargetVectorL1);
+				acc = MAC64(acc, difftargetVectorL1, difftargetVectorL1);
 			}
 
 			if (acc<meanSquareDiff) {
@@ -114,18 +114,18 @@ void noiseLSPQuantization(word16_t previousqLSF[MA_MAX_K][NB_LSP_COEFF], word16_
 		/* find the closest match in L2 subset wich will minimise the weighted sum of (targetVector - L1 result - L2)^2 */
 		/* using eq20, eq21 and eq23 in spec 3.2.4 -> l[i] - l^[i] = (wi - w^[i])/(1-SumMAPred[i]) but ITU code ignores this denominator */
 		/* works on the first five coefficients only */
-		meanSquareDiff = MAXINT32;
+		meanSquareDiff = MAXINT64;
 		for (i=0; i<NOISE_L2_RANGE; i++) {
-			word32_t acc = 0;
+			word64_t acc = 0;
 			for (j=0; j<NB_LSP_COEFF/2; j++) {
 				/* commented code : compute in the same way of the ITU code: ignore the denonimator and minimize (wi - w^[i])/(1-SumMAPred[i]) instead of (wi - w^[i]) square sum */
 				word16_t difftargetVectorL1L2 = SATURATE(MULT16_16_Q15(SUB32(SUB32(targetVector[j], L1[L1SubsetIndex[L1index[L0]]][j]), L2L3[L2SubsetIndex[i]][j]), noiseMAPredictorSum[L0][j]), MAXINT16); /* targetVector, L1 and L2L3 in Q13 -> result in Q13 */
-				acc = MAC16_16(acc, difftargetVectorL1L2, MULT16_16_Q11(difftargetVectorL1L2, weights[j])); /* weights in Q11, diff in Q13 */
+				acc = MAC64(acc, difftargetVectorL1L2, MULT16_16_Q11(difftargetVectorL1L2, weights[j])); /* weights in Q11, diff in Q13 */
 			}
 
 			for (j=NB_LSP_COEFF/2; j<NB_LSP_COEFF; j++) {
 				word16_t difftargetVectorL1L3 = SATURATE(MULT16_16_Q15(SUB32(SUB32(targetVector[j], L1[L1SubsetIndex[L1index[L0]]][j]), L2L3[L3SubsetIndex[i]][j]), noiseMAPredictorSum[L0][j]), MAXINT16); /* targetVector, L1 and L2L3 in Q13 -> result in Q13 */
-				acc = MAC16_16(acc, difftargetVectorL1L3, MULT16_16_Q11(difftargetVectorL1L3, weights[j])); /* weights in Q11, diff in Q13 */
+				acc = MAC64(acc, difftargetVectorL1L3, MULT16_16_Q11(difftargetVectorL1L3, weights[j])); /* weights in Q11, diff in Q13 */
 			}
 
 
@@ -170,7 +170,8 @@ void noiseLSPQuantization(word16_t previousqLSF[MA_MAX_K][NB_LSP_COEFF], word16_
 		weightedMeanSquareError[L0]=0;
 		for (i=0; i<NB_LSP_COEFF; i++) {
 			uword16_t difftargetVectorQuantizedVector = USATURATE(ABS(MULT16_16_Q15(SUB32(targetVector[i], quantizedVector[i]), noiseMAPredictorSum[L0][i])), MAXUINT16); /* targetVector and quantizedVector in Q13 -> result in Q13 */
-			weightedMeanSquareError[L0] = UMAC16_16(weightedMeanSquareError[L0], difftargetVectorQuantizedVector, MULT16_16_Q11(difftargetVectorQuantizedVector, weights[i])); /* weights in Q11, diff in Q13 */
+			uint64_t weightedDiff = ((uint64_t)difftargetVectorQuantizedVector * (uint64_t)weights[i]) >> 11;
+			weightedMeanSquareError[L0] += (uint64_t)difftargetVectorQuantizedVector * weightedDiff; /* weights in Q11, diff in Q13 */
 		}
 
 
@@ -260,7 +261,7 @@ void LSPQuantization(bcg729EncoderChannelContextStruct *encoderChannelContext, w
 	uword16_t weights[NB_LSP_COEFF]; /* weights in Q11 */
 	word16_t weightsThreshold[NB_LSP_COEFF]; /* store in Q13 the threshold used to compute the weights */
 	int L0;
-	uword32_t weightedMeanSquareError[L0_RANGE];
+	uint64_t weightedMeanSquareError[L0_RANGE];
 	word16_t L1index[L0_RANGE];
 	word16_t L2index[L0_RANGE];
 	word16_t L3index[L0_RANGE];
@@ -294,7 +295,7 @@ void LSPQuantization(bcg729EncoderChannelContextStruct *encoderChannelContext, w
 	for (L0=0; L0<L0_RANGE; L0++) {
 		/* compute the target Vector (l) to be quantized as in spec 3.2.4 eq23 */
 		word16_t targetVector[NB_LSP_COEFF]; /* vector to be quantized in Q13 */
-		word32_t meanSquareDiff = MAXINT32;
+		word64_t meanSquareDiff = MAXINT64;
 		word16_t quantizedVector[NB_LSP_COEFF]; /* in Q13, the current state of quantized vector */
 
 		for (i=0; i<NB_LSP_COEFF; i++) {
@@ -307,10 +308,10 @@ void LSPQuantization(bcg729EncoderChannelContextStruct *encoderChannelContext, w
 
 		/* find closest match for predictionError (minimize mean square diff) in L1 codebook */
 		for (i=0; i<L1_RANGE; i++) {
-			word32_t acc = 0;
+			word64_t acc = 0;
 			for (j=0; j<NB_LSP_COEFF; j++) {
 				word16_t difftargetVectorL1 = SATURATE(SUB32(targetVector[j], L1[i][j]), MAXINT16);
-				acc = MAC16_16(acc, difftargetVectorL1, difftargetVectorL1);
+				acc = MAC64(acc, difftargetVectorL1, difftargetVectorL1);
 			}
 
 			if (acc<meanSquareDiff) {
@@ -322,14 +323,14 @@ void LSPQuantization(bcg729EncoderChannelContextStruct *encoderChannelContext, w
 		/* find the closest match in L2 wich will minimise the weighted sum of (targetVector - L1 result - L2)^2 */
 		/* using eq20, eq21 and eq23 in spec 3.2.4 -> l[i] - l^[i] = (wi - w^[i])/(1-SumMAPred[i]) but ITU code ignores this denominator */
 		/* works on the first five coefficients only */
-		meanSquareDiff = MAXINT32;
+		meanSquareDiff = MAXINT64;
 		for (i=0; i<L2_RANGE; i++) {
-			word32_t acc = 0;
+			word64_t acc = 0;
 			for (j=0; j<NB_LSP_COEFF/2; j++) {
 				/* commented code : compute in the same way of the ITU code: ignore the denonimator and minimize (wi - w^[i])/(1-SumMAPred[i]) instead of (wi - w^[i]) square sum */
 				//word16_t difftargetVectorL1L2 = SATURATE(SUB32(SUB32(targetVector[j], L1[L1index[L0]][j]), L2L3[i][j]), MAXINT16); /* targetVector, L1 and L2L3 in Q13 -> result in Q13 */
 				word16_t difftargetVectorL1L2 = SATURATE(MULT16_16_Q15(SUB32(SUB32(targetVector[j], L1[L1index[L0]][j]), L2L3[i][j]), MAPredictorSum[L0][j]), MAXINT16); /* targetVector, L1 and L2L3 in Q13 -> result in Q13 */
-				acc = MAC16_16(acc, difftargetVectorL1L2, MULT16_16_Q11(difftargetVectorL1L2, weights[j])); /* weights in Q11, diff in Q13 */
+				acc = MAC64(acc, difftargetVectorL1L2, MULT16_16_Q11(difftargetVectorL1L2, weights[j])); /* weights in Q11, diff in Q13 */
 			}
 
 			if (acc<meanSquareDiff) {
@@ -341,14 +342,14 @@ void LSPQuantization(bcg729EncoderChannelContextStruct *encoderChannelContext, w
 		/* find the closest match in L3 wich will minimise the weighted sum of (targetVector - L1 result - L3)^2 */
 		/* using eq20, eq21 and eq23 in spec 3.2.4 -> l[i] - l^[i] = (wi - w^[i])/(1-SumMAPred[i]) but ITU code ignores this denominator */
 		/* works on the first five coefficients only */
-		meanSquareDiff = MAXINT32;
+		meanSquareDiff = MAXINT64;
 		for (i=0; i<L2_RANGE; i++) {
-			word32_t acc = 0;
+			word64_t acc = 0;
 			for (j=NB_LSP_COEFF/2; j<NB_LSP_COEFF; j++) {
 				/* commented code : compute in the same way of the ITU code: ignore the denonimator and minimize (wi - w^[i])/(1-SumMAPred[i]) instead of (wi - w^[i]) square sum */
 				//word16_t difftargetVectorL1L3 = SATURATE(SUB32(SUB32(targetVector[j], L1[L1index[L0]][j]), L2L3[i][j]), MAXINT16); /* targetVector, L1 and L2L3 in Q13 -> result in Q13 */
 				word16_t difftargetVectorL1L3 = SATURATE(MULT16_16_Q15(SUB32(SUB32(targetVector[j], L1[L1index[L0]][j]), L2L3[i][j]), MAPredictorSum[L0][j]), MAXINT16); /* targetVector, L1 and L2L3 in Q13 -> result in Q13 */
-				acc = MAC16_16(acc, difftargetVectorL1L3, MULT16_16_Q11(difftargetVectorL1L3, weights[j])); /* weights in Q11, diff in Q13 */
+				acc = MAC64(acc, difftargetVectorL1L3, MULT16_16_Q11(difftargetVectorL1L3, weights[j])); /* weights in Q11, diff in Q13 */
 			}
 
 			if (acc<meanSquareDiff) {
@@ -392,7 +393,8 @@ void LSPQuantization(bcg729EncoderChannelContextStruct *encoderChannelContext, w
 		weightedMeanSquareError[L0]=0;
 		for (i=0; i<NB_LSP_COEFF; i++) {
 			uword16_t difftargetVectorQuantizedVector = USATURATE(ABS(MULT16_16_Q15(SUB32(targetVector[i], quantizedVector[i]), MAPredictorSum[L0][i])), MAXUINT16); /* targetVector and quantizedVector in Q13 -> result in Q13 */
-			weightedMeanSquareError[L0] = UMAC16_16(weightedMeanSquareError[L0], difftargetVectorQuantizedVector, MULT16_16_Q11(difftargetVectorQuantizedVector, weights[i])); /* weights in Q11, diff in Q13 */
+			uint64_t weightedDiff = ((uint64_t)difftargetVectorQuantizedVector * (uint64_t)weights[i]) >> 11;
+			weightedMeanSquareError[L0] += (uint64_t)difftargetVectorQuantizedVector * weightedDiff; /* weights in Q11, diff in Q13 */
 		}
 	}
 

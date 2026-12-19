@@ -1,16 +1,26 @@
 AiPBX-g729 distributes source code and prebuilt binaries derived from and
 bundling the following free software under GPL-3.0-or-later:
 
-1. asterisk-g72x — Copyright (C) Arkadi Shishlov and contributors
-   https://github.com/arkadijs/asterisk-g72x (derived from commit 5106838f)
+1. asterisk-g72x — Copyright (C) 2004-2024 Arkadi Shishlov and contributors
+   https://github.com/arkadijs/asterisk-g72x
+   Derived from commit 5106838f3aabf8fe09fa3780a8e9d3ed4c2a0063
    License: GPL-3.0-or-later
-   Hardened and simplified for Asterisk 18/20/22 + Bcg729 in codecs/codec_g729.c
-   and codecs/g729_core.h by Mahir Gul and AiPBX Contributors.
+   Modified 2026 by Mahir Gul and AiPBX Contributors: hardened and simplified
+   for Asterisk 18/20/22 + bundled Bcg729 in codecs/codec_g729.c,
+   codecs/g729_core.h, and codecs/ex_g729.h (overflow/truncation guards,
+   atomic decode error handling, lock-free stats, safe unload-while-in-use
+   protection, and Annex B CNG/PLC continuity).
 
 2. bcg729 — Copyright (C) 2011-2019 Belledonne Communications SARL, Grenoble, France
    https://github.com/BelledonneCommunications/bcg729
-   Version: 1.1.2 (commit fb19581, unmodified in third_party/bcg729/)
+   Derived from version 1.1.2 (commit fb19581) in third_party/bcg729/
    License: GPL-3.0-or-later (see third_party/bcg729/LICENSE.txt)
+   Modified 2026 by Mahir Gul and AiPBX Contributors: targeted stability and
+   memory/UB fixes (OOM NULL checks in initBcg729* allocators, Annex B CNG
+   SUB64 truncation / Ea overflow / Ei reset / excitation saturation, fixed
+   codebook PhiScaling underflow guard, countLeadingZeros non-positive guard,
+   and C undefined-behavior cleanup for full ASan/UBSan verification) while
+   preserving bit-exact ITU-T G.729A/B speech interoperability.
    Compiled statically into codec_g729.so with hidden symbol visibility so no
    runtime libbcg729-0 package is required and no symbols collide in Asterisk.
 

@@ -1,10 +1,12 @@
 /*
  * Pure G.729A/B framing, PLC, and buffer-bounded encode/decode helpers.
  *
- * Kept independent of Asterisk headers so the exact production framing and
- * bounds-checking logic can be exercised under AddressSanitizer / UBSan.
+ * Derived from arkadijs/asterisk-g72x (Arkadi Shishlov and contributors).
+ * Modified 2026 by Mahir Gul and AiPBX Contributors: extracted Asterisk-free
+ * framing helpers with atomic overflow checks, RFC 3551 section 4.5.6 SID
+ * parsing, and strict bounds validation for ASan/UBSan testing.
  *
- * SPDX-FileCopyrightText: 2024 Arkadi Shishlov <arkadi.shishlov@gmail.com>
+ * SPDX-FileCopyrightText: Arkadi Shishlov <arkadi.shishlov@gmail.com> and contributors
  * SPDX-FileCopyrightText: 2026 Mahir Gul and AiPBX Contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -38,9 +40,10 @@ struct g729_decode_result {
 /*
  * Decode one Asterisk G.729 voice frame (possibly empty for PLC, or containing
  * concatenated 10-byte active frames with an optional trailing 2-byte Annex B
- * SID frame per RFC 3551 section 4.5.6) into dst[*out_samples .. max_samples).
+ * SID frame per RFC 3551 section 4.5.6) into dst[cur_samples .. max_samples).
  *
- * Returns 0 on success, -1 on invalid arguments or output buffer overflow.
+ * Atomic on error: returns -1 with zero writes to dst and no decoder state
+ * mutation on invalid arguments or output buffer overflow. Returns 0 on success.
  */
 static inline int g729_core_decode_frame(
 	bcg729DecoderChannelContextStruct *dec,
@@ -53,6 +56,7 @@ static inline int g729_core_decode_frame(
 	struct g729_decode_result *res)
 {
 	int offset = 0;
+	int i;
 
 	if (res) {
 		memset(res, 0, sizeof(*res));
@@ -76,7 +80,6 @@ static inline int g729_core_decode_frame(
 		int plc_count = (requested_samples >= G729_SAMPLES)
 			? (requested_samples / G729_SAMPLES)
 			: 1;
-		int i;
 
 		if (plc_count > G729_MAX_PLC_FRAMES) {
 			plc_count = G729_MAX_PLC_FRAMES;
@@ -105,62 +108,106 @@ static inline int g729_core_decode_frame(
 		return -1;
 	}
 
-	while (offset < src_len) {
-		int remaining = src_len - offset;
-		uint8_t frame_len;
-		uint8_t is_sid;
+	/* Pre-compute exact frame counts and validate capacity up front so overflow
+	 * fails atomically with zero dst[] writes and zero decoder state mutation.
+	 */
+	{
+		int speech_count = src_len / G729_FRAME_LEN;
+		int tail = src_len % G729_FRAME_LEN;
+		int has_sid = (tail == G729_SID_LEN) ? 1 : 0;
+		int has_malformed_tail = (tail != 0 && tail != G729_SID_LEN) ? 1 : 0;
+		int plc_fallback = (speech_count == 0 && !has_sid && has_malformed_tail) ? 1 : 0;
+		int total_frames = speech_count + has_sid + plc_fallback;
 
-		if (remaining >= G729_FRAME_LEN) {
-			frame_len = G729_FRAME_LEN;
-			is_sid = 0;
-		} else if (remaining == G729_SID_LEN) {
-			frame_len = G729_SID_LEN;
-			is_sid = 1;
-		} else {
-			/* Truncated, corrupted, or unsupported (e.g. 8-byte G.729D) tail:
-			 * stop without reading past src + src_len.
-			 */
-			if (res) {
-				res->malformed = 1;
-			}
-			if (offset == 0) {
-				/* Entire packet unusable: synthesize one PLC frame if space allows. */
-				if (G729_SAMPLES > max_samples - cur_samples) {
-					if (res) {
-						res->overflow = 1;
-					}
-					return -1;
-				}
-				bcg729Decoder(dec, NULL, 0, 1, 0, 0, dst + cur_samples);
-				if (res) {
-					res->samples_written += G729_SAMPLES;
-					res->plc_frames += 1;
-				}
-			}
-			break;
-		}
-
-		if (G729_SAMPLES > max_samples - cur_samples) {
+		if (total_frames > (max_samples - cur_samples) / G729_SAMPLES) {
 			if (res) {
 				res->overflow = 1;
+				if (has_malformed_tail) {
+					res->malformed = 1;
+				}
 			}
 			return -1;
 		}
 
-		bcg729Decoder(dec, src + offset, frame_len, 0, is_sid, 0, dst + cur_samples);
-		cur_samples += G729_SAMPLES;
-		offset += frame_len;
+		if (plc_fallback) {
+			/* Entire packet < 10 bytes and != 2 bytes (e.g. truncated or
+			 * 8-byte G.729D): synthesize one PLC frame without reading src.
+			 */
+			bcg729Decoder(dec, NULL, 0, 1, 0, 0, dst + cur_samples);
+			if (res) {
+				res->samples_written = G729_SAMPLES;
+				res->plc_frames = 1;
+				res->malformed = 1;
+			}
+			return 0;
+		}
+
+		for (i = 0; i < speech_count; i++) {
+			bcg729Decoder(dec, src + offset, G729_FRAME_LEN, 0, 0, 0, dst + cur_samples);
+			cur_samples += G729_SAMPLES;
+			offset += G729_FRAME_LEN;
+		}
+
+		if (has_sid) {
+			bcg729Decoder(dec, src + offset, G729_SID_LEN, 0, 1, 0, dst + cur_samples);
+			cur_samples += G729_SAMPLES;
+			offset += G729_SID_LEN;
+		}
 
 		if (res) {
-			res->samples_written += G729_SAMPLES;
-			if (is_sid) {
-				res->sid_frames += 1;
-			} else {
-				res->speech_frames += 1;
-			}
+			res->samples_written = (speech_count + has_sid) * G729_SAMPLES;
+			res->speech_frames = speech_count;
+			res->sid_frames = has_sid;
+			res->malformed = has_malformed_tail;
 		}
 	}
 
+	return 0;
+}
+
+/*
+ * Append signed 16-bit PCM samples into the encoder accumulation buffer with
+ * strict overflow and consistency checks. Sets *is_overflow to 1 iff rejection
+ * was caused by insufficient buffer capacity (0 for malformed/invalid input).
+ *
+ * Returns 0 on success, -1 on error.
+ */
+static inline int g729_core_append_slin_checked(
+	int16_t *buf,
+	int *cur_samples,
+	int buf_cap,
+	const void *src,
+	int src_bytes,
+	int src_samples,
+	int *is_overflow)
+{
+	if (is_overflow) {
+		*is_overflow = 0;
+	}
+	if (!buf || !cur_samples || buf_cap < 0) {
+		return -1;
+	}
+	if (src_bytes == 0 && src_samples == 0) {
+		return 0;
+	}
+	if (!src || src_bytes < 0 || src_samples < 0) {
+		return -1;
+	}
+	if ((size_t)src_bytes != (size_t)src_samples * sizeof(int16_t)) {
+		return -1;
+	}
+	if (*cur_samples < 0 || *cur_samples > buf_cap) {
+		return -1;
+	}
+	if (src_samples > buf_cap - *cur_samples) {
+		if (is_overflow) {
+			*is_overflow = 1;
+		}
+		return -1;
+	}
+
+	memcpy(buf + *cur_samples, src, (size_t)src_bytes);
+	*cur_samples += src_samples;
 	return 0;
 }
 
@@ -178,25 +225,8 @@ static inline int g729_core_append_slin(
 	int src_bytes,
 	int src_samples)
 {
-	if (!buf || !cur_samples || buf_cap < 0) {
-		return -1;
-	}
-	if (src_bytes == 0 && src_samples == 0) {
-		return 0;
-	}
-	if (!src || src_bytes < 0 || src_samples < 0) {
-		return -1;
-	}
-	if ((size_t)src_bytes != (size_t)src_samples * sizeof(int16_t)) {
-		return -1;
-	}
-	if (*cur_samples < 0 || *cur_samples > buf_cap || src_samples > buf_cap - *cur_samples) {
-		return -1;
-	}
-
-	memcpy(buf + *cur_samples, src, (size_t)src_bytes);
-	*cur_samples += src_samples;
-	return 0;
+	return g729_core_append_slin_checked(
+		buf, cur_samples, buf_cap, src, src_bytes, src_samples, NULL);
 }
 
 /*
@@ -233,6 +263,15 @@ static inline int g729_core_encode_buffered(
 
 		bcg729Encoder(enc, buf + samples, out + datalen, &frame_len);
 		if (frame_len > G729_FRAME_LEN) {
+			if (*pending_samples > 0 && samples > 0) {
+				memmove(buf, buf + samples, (size_t)(*pending_samples) * sizeof(int16_t));
+			}
+			if (out_bytes) {
+				*out_bytes = datalen;
+			}
+			if (consumed_samples) {
+				*consumed_samples = samples;
+			}
 			return -1;
 		}
 		datalen += frame_len;

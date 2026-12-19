@@ -29,6 +29,13 @@
 /*** local functions ***/
 void generateAdaptativeCodebookVector(word16_t excitationVector[], int16_t intPitchDelay, int16_t fracPitchDelay);
 
+static BCG729_INLINE word64_t mac16_32_q12_64(word64_t c, word16_t a, word32_t b)
+{
+	word64_t hi = (word64_t)a * (word64_t)SHR(b, 12);
+	word64_t lo = SHR64((word64_t)a * (word64_t)(b & 0x00000fff), 12);
+	return ADD64(c, ADD64(hi, lo));
+}
+
 /*****************************************************************************/
 /* adaptativeCodebookSearch: compute parameter P1 and P2 as in spec A.3.7    */
 /*     compute also adaptative codebook vector as in spec 3.7.1              */
@@ -58,16 +65,16 @@ void adaptativeCodebookSearch(word16_t excitationVector[], int16_t *intPitchDela
 {
 	int i,j;
 	word32_t backwardFilteredTargetSignal[L_SUBFRAME];
-	word32_t correlationMax = MININT32;
+	word64_t correlationMax = -((word64_t)1 << 62);
 
 	/* compute the backward Filtered Target Signal as specified in A.3.7: correlation of target signal and impulse response */
 	correlateVectors(targetSignal, impulseResponse, backwardFilteredTargetSignal); /* targetSignal in Q0, impulseResponse in Q12 ->  backwardFilteredTargetSignal in Q12 */
 	
 	/* maximise the sum as in spec A.3.7, eq A.7 */
 	for (i=*intPitchDelayMin; i<=*intPitchDelayMax; i++) {
-		word32_t correlation = 0;
+		word64_t correlation = 0;
 		for (j=0; j<L_SUBFRAME; j++) {
-			correlation = MAC16_32_Q12(correlation, excitationVector[j-i], backwardFilteredTargetSignal[j]);
+			correlation = mac16_32_q12_64(correlation, excitationVector[j-i], backwardFilteredTargetSignal[j]);
 		}
 
 		if (correlation>correlationMax) {
@@ -85,12 +92,12 @@ void adaptativeCodebookSearch(word16_t excitationVector[], int16_t *intPitchDela
 	if (!(subFrameIndex==0 && *intPitchDelay>=85)) {
 		/* compute the fracPitchDelay*/
 		word16_t adaptativeCodebookVector[L_SUBFRAME]; /* as the adaptativeCodebookVector is computed in the excitation vector, use this buffer to backup the one giving the highest numerator */
-		word32_t correlation=0;
+		word64_t correlation=0;
 		/* search the fractionnal part to get the best correlation */
 		/* we already have in excitationVector for fracPitchDelay = 0 the adaptativeCodebookVector (see specA.3.7) */
 		correlationMax = 0;
 		for (i=0; i<L_SUBFRAME; i++) {
-			correlationMax = MAC16_32_Q12(correlationMax, excitationVector[i], backwardFilteredTargetSignal[i]);
+			correlationMax = mac16_32_q12_64(correlationMax, excitationVector[i], backwardFilteredTargetSignal[i]);
 		}
 		/* backup the adaptativeCodebookVector */
 		memcpy(adaptativeCodebookVector, excitationVector, L_SUBFRAME*sizeof(word16_t));
@@ -98,7 +105,7 @@ void adaptativeCodebookSearch(word16_t excitationVector[], int16_t *intPitchDela
 		/* Fractionnal part = -1 */
 		generateAdaptativeCodebookVector(excitationVector, *intPitchDelay, -1);
 		for (i=0; i<L_SUBFRAME; i++) {
-			correlation = MAC16_32_Q12(correlation, excitationVector[i], backwardFilteredTargetSignal[i]);
+			correlation = mac16_32_q12_64(correlation, excitationVector[i], backwardFilteredTargetSignal[i]);
 		}
 		if (correlation>correlationMax) { /* fractional part at -1 gives higher correlation */
 			*fracPitchDelay=-1;
@@ -111,7 +118,7 @@ void adaptativeCodebookSearch(word16_t excitationVector[], int16_t *intPitchDela
 		generateAdaptativeCodebookVector(excitationVector, *intPitchDelay, 1);
 		correlation=0;
 		for (i=0; i<L_SUBFRAME; i++) {
-			correlation = MAC16_32_Q12(correlation, excitationVector[i], backwardFilteredTargetSignal[i]);
+			correlation = mac16_32_q12_64(correlation, excitationVector[i], backwardFilteredTargetSignal[i]);
 		}
 		if (correlation>correlationMax) { /* fractional part at -1 gives higher correlation */
 			*fracPitchDelay=1;

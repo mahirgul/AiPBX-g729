@@ -139,33 +139,33 @@ void gainQuantization(bcg729EncoderChannelContextStruct *encoderChannelContext, 
 		word64_t numerator = MAC64(MULT32_32(zz, xy), -xz, yz); /* in Q24 */
 		/* check if we can shift it by 9 without overflow as the bestAdaptativeCodebookGain in computed in Q9 */
 		word32_t numeratorH = (word32_t)(SHR64(numerator,32));
-		numeratorH = (numeratorH>0)?numeratorH:-numeratorH;
-		numeratorNorm = countLeadingZeros(numeratorH);
+		uword32_t absNumeratorH = (numeratorH < 0) ? (uword32_t)(0U - (uword32_t)numeratorH) : (uword32_t)numeratorH;
+		numeratorNorm = (absNumeratorH >= 0x80000000U) ? 0 : countLeadingZeros((word32_t)absNumeratorH);
 		if (numeratorNorm >= 9) {
 			bestAdaptativeCodebookGain = (word32_t)(DIV64(SSHL64(numerator,9), denominator)); /* bestAdaptativeCodebookGain in Q9 */
 		} else {
 			word64_t shiftedDenominator = SHR64(denominator, 9-numeratorNorm);
 			if (shiftedDenominator>0) { /* can't shift left by 9 the numerator, can we shift right by 9-numeratorNorm the denominator without hiting 0 */
-				bestAdaptativeCodebookGain = (word32_t)(DIV64(SHL64(numerator, numeratorNorm),shiftedDenominator)); /* bestAdaptativeCodebookGain in Q9 */
+				bestAdaptativeCodebookGain = (word32_t)(DIV64(SSHL64(numerator, numeratorNorm),shiftedDenominator)); /* bestAdaptativeCodebookGain in Q9 */
 			} else {
-				bestAdaptativeCodebookGain = SHL((word32_t)(DIV64(SHL64(numerator, numeratorNorm), denominator)), 9-numeratorNorm); /* shift left the division result to reach Q9 */
+				bestAdaptativeCodebookGain = SSHL((word32_t)(DIV64(SSHL64(numerator, numeratorNorm), denominator)), 9-numeratorNorm); /* shift left the division result to reach Q9 */
 			}
 		}
 
 		numerator = MAC64(MULT32_32(yy, xz), -xy, yz); /* in Q12 */
 		/* check if we can shift it by 14(it's in Q12 and denominator in Q24) without overflow as the bestFixedCodebookGain in computed in Q2 */
 		numeratorH = (word32_t)(SHR64(numerator,32));
-		numeratorH = (numeratorH>0)?numeratorH:-numeratorH;
-		numeratorNorm = countLeadingZeros(numeratorH);
+		absNumeratorH = (numeratorH < 0) ? (uword32_t)(0U - (uword32_t)numeratorH) : (uword32_t)numeratorH;
+		numeratorNorm = (absNumeratorH >= 0x80000000U) ? 0 : countLeadingZeros((word32_t)absNumeratorH);
 
 		if (numeratorNorm >= 14) {
 			bestFixedCodebookGain = (word32_t)(DIV64(SSHL64(numerator,14), denominator));
 		} else {
 			word64_t shiftedDenominator = SHR64(denominator, 14-numeratorNorm); /* bestFixedCodebookGain in Q14 */
 			if (shiftedDenominator>0) { /* can't shift left by 9 the numerator, can we shift right by 9-numeratorNorm the denominator without hiting 0 */
-				bestFixedCodebookGain = (word32_t)(DIV64(SHL64(numerator, numeratorNorm),shiftedDenominator)); /* bestFixedCodebookGain in Q14 */
+				bestFixedCodebookGain = (word32_t)(DIV64(SSHL64(numerator, numeratorNorm),shiftedDenominator)); /* bestFixedCodebookGain in Q14 */
 			} else {
-				bestFixedCodebookGain = SHL((word32_t)(DIV64(SHL64(numerator, numeratorNorm), denominator)), 14-numeratorNorm); /* shift left the division result to reach Q14 */
+				bestFixedCodebookGain = SSHL((word32_t)(DIV64(SSHL64(numerator, numeratorNorm), denominator)), 14-numeratorNorm); /* shift left the division result to reach Q14 */
 			}
 		}
 	}

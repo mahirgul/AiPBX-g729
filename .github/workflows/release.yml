@@ -7,18 +7,25 @@ on:
   pull_request:
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
+
+concurrency:
+  group: g729-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm]
-        image: ['ubuntu:26.04']
+        target:
+          - image: 'ubuntu:26.04'
+            slug: 'ubuntu2604'
     runs-on: ${{ matrix.os }}
-    container: ${{ matrix.image }}
+    container: ${{ matrix.target.image }}
     env:
       DEBIAN_FRONTEND: noninteractive
     steps:
@@ -27,43 +34,140 @@ jobs:
           printf 'Acquire::Retries "3";\nAcquire::http::Timeout "15";\nAcquire::https::Timeout "15";\n' \
             > /etc/apt/apt.conf.d/80retries
           if ! apt-get update -qq; then
-            sed -i -E 's#https?://(archive|security)\.ubuntu\.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g' \
-              /etc/apt/sources.list.d/*.sources /etc/apt/sources.list 2>/dev/null || true
+            if [ "$(dpkg --print-architecture)" = "amd64" ]; then
+              sed -i -E 's#https?://(archive|security)\.ubuntu\.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g' \
+                /etc/apt/sources.list.d/*.sources /etc/apt/sources.list 2>/dev/null || true
+            fi
             apt-get update -qq
           fi
-          apt-get install -y -qq --no-install-recommends git ca-certificates gcc make libc6-dev
-      - uses: actions/checkout@v4
+          apt-get install -y -qq --no-install-recommends git ca-certificates gcc make binutils libc6-dev python3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Run unit & sanitizer tests
         run: make test test-asan
       - name: Build
-        run: bash build.sh out
-      - name: Check that Asterisk loads the self-contained module
+        run: WERROR=-Werror bash build.sh out
+      - name: Verify ELF isolation & live Asterisk G.729 transcoding
         run: |
+          shopt -s nullglob
+          sos=(out/*.so)
+          [ "${#sos[@]}" -eq 1 ] || { echo "expected 1 .so in out/, got ${#sos[@]}" >&2; exit 1; }
+          so="${sos[0]}"
+
+          # Verify self-contained ELF: only libc.so.6 NEEDED, Full RELRO (BIND_NOW), zero exported symbols.
+          needed="$(readelf -d "$so" | awk '/\(NEEDED\)/ { print $NF }')"
+          echo "NEEDED: $needed"
+          [ "$needed" = "[libc.so.6]" ] || { echo "unexpected NEEDED libraries: $needed" >&2; exit 1; }
+          readelf -d "$so" | grep -q 'BIND_NOW' || { echo "missing Full RELRO (BIND_NOW)" >&2; exit 1; }
+          exported="$(nm -D --defined-only "$so" | awk 'NF')"
+          [ -z "$exported" ] || { echo "unexpected exported symbols: $exported" >&2; exit 1; }
+
           # Intentionally do NOT install libbcg729-0 to prove the module is self-contained.
           apt-get install -y -qq --no-install-recommends asterisk >/dev/null
+          if dpkg-query -W -f='${db:Status-Status}' libbcg729-0 2>/dev/null | grep -qx installed; then
+            echo "libbcg729-0 unexpectedly installed in CI test container" >&2
+            exit 1
+          fi
+
+          # Verify manifest Asterisk version matches installed asterisk-modules (and gen == 2).
+          ast_mod_ver="$(dpkg-query -W -f='${Version}' asterisk-modules)"
+          man_ver="$(awk -F'\t' '{ print $1; exit }' out/*.manifest)"
+          man_gen="$(awk -F'\t' '{ print $6; exit }' out/*.manifest)"
+          [ "$man_ver" = "$ast_mod_ver" ] || { echo "manifest version $man_ver != asterisk-modules $ast_mod_ver" >&2; exit 1; }
+          [ "$man_gen" = "2" ] || { echo "unexpected manifest module_gen: $man_gen" >&2; exit 1; }
+
           mod_dir="$(dirname "$(find /usr/lib -name codec_ulaw.so | head -1)")"
-          install -m 0755 out/*.so "$mod_dir/codec_g729.so"
+          install -m 0755 "$so" "$mod_dir/codec_g729.so"
+
+          work="$(mktemp -d /tmp/g729-smoke.XXXXXX)"
+          trap 'asterisk -rx "core stop now" >/dev/null 2>&1 || true; rm -rf -- "$work"' EXIT
+          chown asterisk:asterisk "$work"
+          chmod 0755 "$work"
+
           asterisk -U asterisk -C /etc/asterisk/asterisk.conf >/dev/null 2>&1 &
-          for i in $(seq 1 30); do asterisk -rx 'core waitfullybooted' >/dev/null 2>&1 && break; sleep 1; done
-          asterisk -rx 'module show like codec_g729' | tee /tmp/mod.txt
-          grep -E '^codec_g729\.so[[:space:]].*[[:space:]]Running[[:space:]]' /tmp/mod.txt
+          booted=0
+          for _ in $(seq 1 30); do
+            if asterisk -rx 'core waitfullybooted' >/dev/null 2>&1; then
+              booted=1
+              break
+            fi
+            sleep 1
+          done
+          [ "$booted" -eq 1 ] || { echo "Asterisk failed to boot within 30s" >&2; exit 1; }
+
+          asterisk -rx 'module show like codec_g729' | tee "$work/mod.txt"
+          grep -E '^codec_g729\.so[[:space:]].*[[:space:]]Running[[:space:]]' "$work/mod.txt"
           asterisk -rx 'core show translation' | grep -qi g729
-          asterisk -rx 'g729 show stats' | tee /tmp/stats.txt
-          grep -q 'Bcg729 1.1.2' /tmp/stats.txt
-      - uses: actions/upload-artifact@v4
+          asterisk -rx 'g729 show stats' | tee "$work/stats-init.txt"
+          grep -q 'Bcg729 1.1.2' "$work/stats-init.txt"
+
+          # Generate 1 s of 8 kHz signed linear 1 kHz sine wave and run real Asterisk transcode roundtrips.
+          python3 - "$work/in.sln" <<'PY'
+          import math, struct, sys
+          with open(sys.argv[1], "wb") as f:
+              for i in range(8000):
+                  sample = int(12000.0 * math.sin(2.0 * math.pi * 1000.0 * i / 8000.0))
+                  f.write(struct.pack("<h", sample))
+          PY
+          chown asterisk:asterisk "$work/in.sln"
+
+          asterisk -rx 'g729 reset stats'
+          asterisk -rx "file convert $work/in.sln $work/out.g729"
+          asterisk -rx "file convert $work/out.g729 $work/out.sln"
+          asterisk -rx "file convert $work/in.sln $work/in.alaw"
+          asterisk -rx "file convert $work/in.alaw $work/alaw.g729"
+          asterisk -rx "file convert $work/alaw.g729 $work/out.alaw"
+          asterisk -rx "file convert $work/out.alaw $work/out_alaw.sln"
+
+          [ "$(stat -c %s "$work/out.g729")" -eq 1000 ]
+          [ "$(stat -c %s "$work/alaw.g729")" -eq 1000 ]
+          python3 - "$work/out.sln" "$work/out_alaw.sln" <<'PY'
+          import math, struct, sys
+          for path in sys.argv[1:]:
+              data = open(path, "rb").read()
+              assert len(data) == 16000, f"{path}: unexpected length {len(data)}"
+              samples = struct.unpack("<8000h", data)
+              rms = math.sqrt(sum(s * s for s in samples) / len(samples))
+              print(f"{path}: rms={rms:.1f}")
+              assert rms > 2000.0, f"{path}: decoded audio RMS too low ({rms:.1f})"
+          PY
+
+          asterisk -rx 'g729 show stats' | tee "$work/stats-after.txt"
+          awk '
+            /Active encoders/       { seen++; if ($NF != 0) err = 1 }
+            /Active decoders/       { seen++; if ($NF != 0) err = 1 }
+            /Encoded frames/        { seen++; if ($NF < 200) err = 1 }
+            /Decoded speech frames/ { seen++; if ($NF < 200) err = 1 }
+            /Malformed packets/     { seen++; if ($NF != 0) err = 1 }
+            /Overflow drops/        { seen++; if ($NF != 0) err = 1 }
+            END { exit (err || seen != 6) }
+          ' "$work/stats-after.txt"
+
+          asterisk -rx 'g729 reset stats'
+          asterisk -rx 'g729 show stats' | awk '/Encoded frames/ { found=1; ok=($NF == 0) } END { exit !(found && ok) }'
+
+          # Verify clean module unload and reload.
+          asterisk -rx 'module unload codec_g729.so'
+          ! asterisk -rx 'module show like codec_g729' | grep -E '^codec_g729\.so[[:space:]].*[[:space:]]Running[[:space:]]'
+          asterisk -rx 'module load codec_g729.so'
+          asterisk -rx 'module show like codec_g729' | grep -E '^codec_g729\.so[[:space:]].*[[:space:]]Running[[:space:]]'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: g729-ubuntu2604-${{ runner.arch }}
+          name: g729-${{ matrix.target.slug }}-${{ runner.arch }}
           path: out/*
 
   release:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
@@ -71,19 +175,41 @@ jobs:
         env:
           SIGN_KEY: ${{ secrets.G729_SIGN_KEY }}
         run: |
+          [ -n "$SIGN_KEY" ] || { echo "G729_SIGN_KEY secret is empty" >&2; exit 1; }
+          cp LICENSE NOTICE dist/
           cd dist
-          cat *.manifest | sort > MANIFEST.tsv
-          rm -f *.manifest
-          sha256sum *.so MANIFEST.tsv > SHA256SUMS
-          printf '%s' "$SIGN_KEY" > /tmp/sign.pem
-          openssl pkeyutl -sign -rawin -inkey /tmp/sign.pem -in SHA256SUMS -out SHA256SUMS.sig
-          rm -f /tmp/sign.pem
+          shopt -s nullglob
+          sos=(*.so)
+          amd64=(*-amd64.so)
+          arm64=(*-arm64.so)
+          manifests=(*.manifest)
+          [ "${#sos[@]}" -ge 2 ] || { echo "expected >= 2 .so artifacts (amd64 + arm64), got ${#sos[@]}" >&2; exit 1; }
+          [ "${#amd64[@]}" -ge 1 ] || { echo "missing amd64 .so artifact" >&2; exit 1; }
+          [ "${#arm64[@]}" -ge 1 ] || { echo "missing arm64 .so artifact" >&2; exit 1; }
+          [ "${#manifests[@]}" -eq "${#sos[@]}" ] || { echo "manifest count (${#manifests[@]}) != .so count (${#sos[@]})" >&2; exit 1; }
+          LC_ALL=C sort "${manifests[@]}" > MANIFEST.tsv
+          rm -f "${manifests[@]}"
+          LC_ALL=C sha256sum "${sos[@]}" MANIFEST.tsv LICENSE NOTICE > SHA256SUMS
+
+          umask 077
+          keyfile="$(mktemp "${RUNNER_TEMP:-/tmp}/g729-sign.XXXXXX")"
+          trap 'rm -f -- "$keyfile"' EXIT
+          printf '%s\n' "$SIGN_KEY" > "$keyfile"
+          openssl pkeyutl -sign -rawin -inkey "$keyfile" -in SHA256SUMS -out SHA256SUMS.sig
+          rm -f -- "$keyfile"
           openssl pkeyutl -verify -rawin -pubin -inkey ../signing-public.pem -in SHA256SUMS -sigfile SHA256SUMS.sig
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF_NAME}"
-          [ "${GITHUB_REF_TYPE}" = tag ] || tag="build-$(date -u +%Y%m%d-%H%M)"
+          target_args=()
+          if [ "${GITHUB_REF_TYPE}" != tag ]; then
+            tag="build-$(date -u +%Y%m%d-%H%M)"
+            target_args=(--target "$GITHUB_SHA")
+          fi
           gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" \
-            --title "$tag" --notes "Prebuilt hardened codec_g729.so (bundled Bcg729 1.1.2). See README for verification." --latest
+            "${target_args[@]}" \
+            --title "$tag" \
+            --notes "Prebuilt hardened codec_g729.so (bundled Bcg729 1.1.2 with AiPBX stability/safety fixes) built from commit ${GITHUB_SHA}. Licensed under GPL-3.0-or-later (see LICENSE and NOTICE). See README for Ed25519 signature verification." \
+            --latest

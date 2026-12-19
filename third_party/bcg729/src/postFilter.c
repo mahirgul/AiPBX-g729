@@ -59,12 +59,12 @@ void postFilter(bcg729DecoderChannelContextStruct *decoderChannelContext, word16
 	word16_t LPGammaNCoefficients[NB_LSP_COEFF]; /* in Q12 */
 	word16_t *residualSignal;
 	word16_t *scaledResidualSignal;
-	word32_t correlationMax = (word32_t)MININT32;
+	word64_t correlationMax = -((word64_t)1 << 62);
 	int16_t bestIntPitchDelay = 0;
 	word16_t *delayedResidualSignal;
-	word32_t residualSignalEnergy = 0; /* in Q-4 */
-	word32_t delayedResidualSignalEnergy = 0; /* in Q-4 */
-	word32_t maximumThree;
+	word64_t residualSignalEnergy = 0; /* in Q-4 */
+	word64_t delayedResidualSignalEnergy = 0; /* in Q-4 */
+	word64_t maximumThree;
 	int16_t leadingZeros = 0;
 	word16_t correlationMaxWord16 = 0;
 	word16_t residualSignalEnergyWord16 = 0;
@@ -115,12 +115,12 @@ void postFilter(bcg729DecoderChannelContextStruct *decoderChannelContext, word16
 	}
 
 	for (i=intPitchDelay-3; i<=intPitchDelay+3; i++) {
-		word32_t correlation = 0;
+		word64_t correlation = 0;
 		delayedResidualSignal = &(scaledResidualSignal[-i]); /* delayedResidualSignal points to scaledResidualSignal[-i] */
 		
 		/* compute correlation: ∑r(n)*rk(n) */
 		for (j=0; j<L_SUBFRAME; j++) {
-			correlation = MAC16_16(correlation, delayedResidualSignal[j], scaledResidualSignal[j]);
+			correlation = MAC64(correlation, delayedResidualSignal[j], scaledResidualSignal[j]);
 		}
 		/* if we have a maximum correlation */
 		if (correlation>correlationMax) {
@@ -137,8 +137,8 @@ void postFilter(bcg729DecoderChannelContextStruct *decoderChannelContext, word16
 	/*** Compute the signal energy ∑r(n)*r(n) and delayed signal energy ∑rk(n)*rk(n) which shall be used to compute gl spec 4.2.1 eq81, eq 82 and eq83 ***/
 	delayedResidualSignal = &(scaledResidualSignal[-bestIntPitchDelay]); /* in Q-2, points to the residual signal delayed to give the higher correlation: rk(n) */ 
 	for (i=0; i<L_SUBFRAME; i++) {
-		residualSignalEnergy = MAC16_16(residualSignalEnergy, scaledResidualSignal[i], scaledResidualSignal[i]);
-		delayedResidualSignalEnergy = MAC16_16(delayedResidualSignalEnergy, delayedResidualSignal[i], delayedResidualSignal[i]);
+		residualSignalEnergy = MAC64(residualSignalEnergy, scaledResidualSignal[i], scaledResidualSignal[i]);
+		delayedResidualSignalEnergy = MAC64(delayedResidualSignalEnergy, delayedResidualSignal[i], delayedResidualSignal[i]);
 	}
 
 	/*** Scale correlationMax, residualSignalEnergy and delayedResidualSignalEnergy to the best fit on 16 bits ***/
@@ -154,15 +154,25 @@ void postFilter(bcg729DecoderChannelContextStruct *decoderChannelContext, word16
 	}
 
 	if (maximumThree>0) { /* if all of them a null, just do nothing otherwise shift right to get the max number in range [0x4000,0x8000[ */
-		leadingZeros = countLeadingZeros(maximumThree);
+		word64_t scaledCorr = correlationMax;
+		word64_t scaledResE = residualSignalEnergy;
+		word64_t scaledDelE = delayedResidualSignalEnergy;
+		word64_t scaledMax = maximumThree;
+		while (scaledMax > MAXINT32) {
+			scaledMax = SHR64(scaledMax, 1);
+			scaledCorr = SHR64(scaledCorr, 1);
+			scaledResE = SHR64(scaledResE, 1);
+			scaledDelE = SHR64(scaledDelE, 1);
+		}
+		leadingZeros = countLeadingZeros((word32_t)scaledMax);
 		if (leadingZeros<16) {
-			correlationMaxWord16 = (word16_t)SHR32(correlationMax, 16-leadingZeros);
-			residualSignalEnergyWord16 = (word16_t)SHR32(residualSignalEnergy, 16-leadingZeros);
-			delayedResidualSignalEnergyWord16 = (word16_t)SHR32(delayedResidualSignalEnergy, 16-leadingZeros);
+			correlationMaxWord16 = (word16_t)SHR64(scaledCorr, 16-leadingZeros);
+			residualSignalEnergyWord16 = (word16_t)SHR64(scaledResE, 16-leadingZeros);
+			delayedResidualSignalEnergyWord16 = (word16_t)SHR64(scaledDelE, 16-leadingZeros);
 		} else { /* if the values already fit on 16 bits, no need to shift */
-			correlationMaxWord16 = (word16_t)correlationMax;
-			residualSignalEnergyWord16 = (word16_t)residualSignalEnergy;
-			delayedResidualSignalEnergyWord16 = (word16_t)delayedResidualSignalEnergy;
+			correlationMaxWord16 = (word16_t)scaledCorr;
+			residualSignalEnergyWord16 = (word16_t)scaledResE;
+			delayedResidualSignalEnergyWord16 = (word16_t)scaledDelE;
 		}
 	}
 
@@ -301,18 +311,18 @@ void postFilter(bcg729DecoderChannelContextStruct *decoderChannelContext, word16
 			gainScalingFactor = 0;	
 		} else {
 			uword32_t fractionResult; /* stores  ∑s(n)^2)/∑sf(n)^2 in Q10 on a 32 bit unsigned */
-			word32_t scaledShortTermFilteredResidualSignalSquareSum;
+			uword32_t scaledShortTermFilteredResidualSignalSquareSum;
 			/* Compute ∑s(n)^2)/∑sf(n)^2  result shall be in Q10 */
 			/* normalise the numerator on 32 bits */
 			word16_t numeratorShift = unsignedCountLeadingZeros(reconstructedSpeechSquareSum);
 			reconstructedSpeechSquareSum = USHL(reconstructedSpeechSquareSum, numeratorShift); /* reconstructedSpeechSquareSum*2^numeratorShift */
 
 			/* normalise denominator to get the result directly in Q10 if possible */
-			scaledShortTermFilteredResidualSignalSquareSum = VSHR32(shortTermFilteredResidualSignalSquareSum, 10-numeratorShift); /* shortTermFilteredResidualSignalSquareSum*2^(numeratorShift-10)*/
+			scaledShortTermFilteredResidualSignalSquareSum = UVSHR32(shortTermFilteredResidualSignalSquareSum, 10-numeratorShift); /* shortTermFilteredResidualSignalSquareSum*2^(numeratorShift-10)*/
 			
 			if (scaledShortTermFilteredResidualSignalSquareSum==0) {/* shift might have sent to zero the denominator */
 				fractionResult = UDIV32(reconstructedSpeechSquareSum, shortTermFilteredResidualSignalSquareSum); /* result in QnumeratorShift */
-				fractionResult = VSHR32(fractionResult, numeratorShift-10); /* result in Q10 */
+				fractionResult = UVSHR32(fractionResult, numeratorShift-10); /* result in Q10 */
 			} else { /* ok denominator is still > 0 */
 				fractionResult = UDIV32(reconstructedSpeechSquareSum, scaledShortTermFilteredResidualSignalSquareSum); /* result in Q10 */
 			}

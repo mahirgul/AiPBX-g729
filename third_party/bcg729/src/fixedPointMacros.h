@@ -26,23 +26,24 @@
 
 /*** shifts ***/
 #define SHR(a,shift) ((a) >> (shift))
-#define SHL(a,shift) ((word32_t)(a) << (shift))
-/* Signed shift left, C standard claims shifting left a negative value lead to undetermined status,
- * recent compiler shall not have any problem, but just in case, shift a positive value and back */
-#define SSHL(a,shift) ((a < 0)?(NEG32((word32_t)(NEG32(a)) << (shift))):((word32_t)(a) << (shift)))
+#define SHL(a,shift) ((word32_t)((uword32_t)(word32_t)(a) << (shift)))
+/* Signed shift left via unsigned conversion to avoid C signed left-shift UB
+ * while preserving exact two's-complement semantics. */
+#define SSHL(a,shift) ((word32_t)((uword32_t)(word32_t)(a) << (shift)))
 #define USHL(a,shift) ((uword32_t)(a) << (shift))
 /* shift right with rounding: used to extract the integer value of a Qa number */
 #define PSHR(a,shift) (SHR((a)+((EXTEND32(1)<<((shift))>>1)),shift))
 /* shift right with checking on sign of shift value */
-#define VSHR32(a, shift) (((shift)>0) ? SHR32(a, shift) : SHL32(a, -(shift)))
+#define VSHR32(a, shift) (((shift)>0) ? SHR32((word32_t)(a), shift) : SHL32((word32_t)(a), -(shift)))
+#define UVSHR32(a, shift) (((shift)>0) ? ((uword32_t)(a) >> (shift)) : ((uword32_t)(a) << (-(shift))))
 #define SVSHR32(a, shift) (((shift)>0) ? SHR32((word32_t)(a), shift) : SSHL((word32_t)(a), -(shift)))
 #define SHR16(a,shift) ((a) >> (shift))
-#define SHL16(a,shift) ((a) << (shift))
+#define SHL16(a,shift) ((word16_t)((uword16_t)(word16_t)(a) << (shift)))
 #define SHR32(a,shift) ((a) >> (shift))
-#define SHL32(a,shift) ((a) << (shift))
+#define SHL32(a,shift) ((word32_t)((uword32_t)(word32_t)(a) << (shift)))
 #define SHR64(a,shift) ((a) >> (shift))
-#define SHL64(a,shift) ((a) << (shift))
-#define SSHL64(a,shift) ((a < 0)?(NEG64((word64_t)(NEG64(a)) << (shift))):((word64_t)(a) << (shift)))
+#define SHL64(a,shift) ((word64_t)((uint64_t)(word64_t)(a) << (shift)))
+#define SSHL64(a,shift) ((word64_t)((uint64_t)(word64_t)(a) << (shift)))
 
 /* avoid overflows: a+1 is used to check on negative value because range of a 2n signed bits int is -2pow(n) - 2pow(n)-1 */
 /* SATURATE Macro shall be called with MAXINT(nbits). Ex: SATURATE(x,MAXINT16) with MAXINT16  defined to 2pow(16) - 1 */
@@ -80,7 +81,7 @@
 /* Q4 operations */
 #define MULT16_16_Q4(a,b) (SHR(MULT16_16((a),(b)),4))
 #define UMULT16_16_Q4(a,b) (SHR(UMULT16_16((a),(b)),4))
-#define UMAC16_16_Q4(c,a,b) ADD32(c,UMULT16_16_Q4(a,b))
+#define UMAC16_16_Q4(c,a,b) UADD32((c),UMULT16_16_Q4((a),(b)))
 #define MAC16_16_Q4(c,a,b) ADD32(c,MULT16_16_Q4(a,b))
 
 /* Q11 operations */
@@ -119,7 +120,7 @@
 
 /* 64 bits operations */
 #define ADD64(a,b) ((word64_t)(a)+(word64_t)(b))
-#define SUB64(a,b) ((word64_t)(a)-(word32_t)(b))
+#define SUB64(a,b) ((word64_t)(a)-(word64_t)(b))
 #define ADD64_32(a,b) ((word64_t)(a)+(word32_t)(b))
 #define MULT32_32(a,b) ((word64_t)((word64_t)(a)*((word64_t)(b))))
 #define DIV64(a,b) ((word64_t)(a)/(word64_t)(b))
