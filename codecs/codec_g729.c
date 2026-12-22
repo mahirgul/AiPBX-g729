@@ -56,6 +56,7 @@
 
 struct g729_dec_pvt {
 	bcg729DecoderChannelContextStruct *dec;
+	int lost_run; /* consecutive lost packets reported by the core */
 };
 
 struct g729_enc_pvt {
@@ -188,6 +189,10 @@ static int g729tolin_framein(struct ast_trans_pvt *pvt, struct ast_frame *f)
 
 	if (!state || !state->dec || !f) {
 		return -1;
+	}
+
+	if (g729_core_skip_lost(&state->lost_run, f->datalen, f->seqno)) {
+		return 0;
 	}
 
 	max_samples = pvt->t->buf_size / (int)sizeof(int16_t);

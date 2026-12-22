@@ -23,7 +23,7 @@ module unload/reload) without `libbcg729-0`, and publishes releases (including
 2. **Decoder out-of-bounds read & atomic overflow protection (`g729tolin_framein` / `g729_core_decode_frame`):**
    - Safely handles truncated, odd-length, or malformed RTP payloads (`1, 3–9, 11+` bytes) without ever reading past `f->data.ptr + f->datalen`, falling back to PLC when the whole packet is unusable, and pre-validates output capacity before mutating output buffers or decoder state.
 3. **Correct Annex B CNG + multi-frame PLC:**
-   - Passes `NULL` (not a zeroed dummy buffer) to `bcg729Decoder()` on erased/untransmitted frames so comfort noise generation is preserved during Annex B DTX silence; passes exact `frame_len` (`10` or `2`), scales PLC frames cleanly for 20 ms+ lost packets (capped at 100 ms), and fixes active-to-SID CNG excitation overflow/spikes in bundled Bcg729.
+   - Passes `NULL` (not a zeroed dummy buffer) to `bcg729Decoder()` on erased/untransmitted frames so comfort noise generation is preserved during Annex B DTX silence; passes exact `frame_len` (`10` or `2`), scales PLC frames cleanly for 20 ms+ lost packets (capped at 100 ms per packet and 50 lost packets in a row), and fixes active-to-SID CNG excitation overflow/spikes in bundled Bcg729.
 4. **Encoder output buffer bounds check (`lintog729_frameout`):**
    - Verifies `datalen + 10 <= pvt->t->buf_size` before every encoded frame.
 5. **Lock-free atomic CLI stats & safe unload (`g729 show stats` / `g729 reset stats`):**
