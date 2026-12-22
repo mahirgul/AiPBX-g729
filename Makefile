@@ -39,8 +39,11 @@ MOD_LDFLAGS := -shared $(OPT) $(LTO) $(MARCH) -fno-strict-aliasing -fwrapv \
 
 TEST_BIN      := tests/test_codec_g729
 TEST_ASAN_BIN := tests/test_codec_g729_asan
+FUZZ_BIN      := tests/fuzz_g729_decode
+FUZZ_CC       ?= clang
+FUZZ_TIME     ?= 60
 
-.PHONY: all test test-asan install clean
+.PHONY: all test test-asan fuzz install clean
 
 all: $(TARGET)
 
@@ -78,9 +81,16 @@ test-asan:
 	$(CC) -fsanitize=address,undefined tests/.asan/*.o -lm -o $(TEST_ASAN_BIN)
 	./$(TEST_ASAN_BIN)
 
+# Coverage-guided fuzzing of the decoder; needs clang with libFuzzer
+fuzz:
+	$(FUZZ_CC) -O1 -g -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -fwrapv -fno-strict-aliasing -fno-omit-frame-pointer \
+		$(COMMON_INC) tests/fuzz_g729_decode.c $(BCG_SRCS) -lm -o $(FUZZ_BIN)
+	mkdir -p tests/.fuzz
+	./$(FUZZ_BIN) -max_total_time=$(FUZZ_TIME) -max_len=2048 -timeout=10 -print_final_stats=1 -artifact_prefix=tests/.fuzz/ tests/.fuzz
+
 install: $(TARGET)
 	install -d $(MOD_DIR)
 	install -m 0755 $(TARGET) $(MOD_DIR)/$(TARGET)
 
 clean:
-	rm -rf $(TARGET) $(CODEC_OBJ) $(BCG_OBJS) $(TEST_BIN) $(TEST_ASAN_BIN) tests/.asan tests/.test
+	rm -rf $(TARGET) $(CODEC_OBJ) $(BCG_OBJS) $(TEST_BIN) $(TEST_ASAN_BIN) $(FUZZ_BIN) tests/.asan tests/.test tests/.fuzz

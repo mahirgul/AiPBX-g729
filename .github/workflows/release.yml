@@ -165,6 +165,49 @@ jobs:
           name: g729-${{ matrix.target.slug }}-${{ runner.arch }}
           path: out/*
 
+  fuzz:
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    container: 'ubuntu:26.04'
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Prepare
+        run: |
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "15";\nAcquire::https::Timeout "15";\n' \
+            > /etc/apt/apt.conf.d/80retries
+          if ! apt-get update -qq; then
+            if [ "$(dpkg --print-architecture)" = "amd64" ]; then
+              sed -i -E 's#https?://(archive|security)\.ubuntu\.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g' \
+                /etc/apt/sources.list.d/*.sources /etc/apt/sources.list 2>/dev/null || true
+            fi
+            apt-get update -qq
+          fi
+          apt-get install -y -qq --no-install-recommends git ca-certificates make clang libclang-rt-dev libc6-dev
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fuzz the decoder
+        run: make fuzz FUZZ_TIME=60
+      - name: Keep the failing input
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: g729-fuzz-${{ runner.arch }}
+          path: |
+            tests/.fuzz/crash-*
+            tests/.fuzz/leak-*
+            tests/.fuzz/timeout-*
+            tests/.fuzz/oom-*
+          include-hidden-files: true
+          if-no-files-found: ignore
+
   release:
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     needs: build
