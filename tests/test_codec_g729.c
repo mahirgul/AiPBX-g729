@@ -484,6 +484,29 @@ static void test_plc_and_annex_b_cng_continuity(void)
 	closeBcg729DecoderChannel(dec_ref);
 }
 
+static void test_lost_run_cap(void)
+{
+	int run = 0;
+	int concealed = 0;
+	int i;
+
+	/* A sequence number jump reports thousands of lost packets at once */
+	for (i = 1; i <= 32767; i++) {
+		concealed += !g729_core_skip_lost(&run, 0, i);
+	}
+	assert(concealed == G729_MAX_LOST_RUN);
+
+	/* The next received packet ends the run */
+	assert(g729_core_skip_lost(&run, 20, 32768) == 0);
+	assert(run == 0);
+	assert(g729_core_skip_lost(&run, 0, 32769) == 0);
+
+	/* Jitter buffer interpolation (no sequence number) is never capped */
+	for (i = 0; i < 1000; i++) {
+		assert(g729_core_skip_lost(&run, 0, 0) == 0);
+	}
+}
+
 static void test_active_to_sid_cng_spike_regression(void)
 {
 	/* Regression for Bcg729 SUB64 32-bit truncation, Ea overflow, missing Ei reset,
@@ -868,6 +891,7 @@ int main(void)
 	test_decoder_malformed_and_truncated_packets();
 	test_atomic_decoder_and_plc_overflow();
 	test_plc_and_annex_b_cng_continuity();
+	test_lost_run_cap();
 	test_active_to_sid_cng_spike_regression();
 	test_bcg729_dsp_regressions();
 	test_adversarial_fuzz();
