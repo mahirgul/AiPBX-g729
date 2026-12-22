@@ -27,6 +27,7 @@
 #define G729_BUFFER_SAMPLES 8000  /* 1 second of 8 kHz signed linear audio */
 #define G729_OUTBUF_BYTES   (G729_FRAME_LEN * (G729_BUFFER_SAMPLES / G729_SAMPLES))
 #define G729_MAX_PLC_FRAMES 10    /* Cap PLC synthesis per lost frame at 100 ms */
+#define G729_MAX_LOST_RUN   50    /* Conceal at most 50 lost packets in a row (1 s at 20 ms) */
 
 struct g729_decode_result {
 	int samples_written;  /* Number of PCM samples appended to dst */
@@ -36,6 +37,31 @@ struct g729_decode_result {
 	int malformed;        /* Non-zero if trailing/invalid length was ignored */
 	int overflow;         /* Non-zero if output buffer capacity was reached */
 };
+
+/*
+ * Whether to skip concealment of this frame because too many packets in a row
+ * were reported lost. Debian/Ubuntu Asterisk (2016_opus_plc.patch) asks for one
+ * lost frame per missing RTP sequence number, so a jump to a new stream can
+ * request up to 32767 of them at once.
+ *
+ * Only frames with a sequence number count: jitter buffer interpolation frames
+ * have none, are paced in real time, and keep Annex B comfort noise going.
+ */
+static inline int g729_core_skip_lost(int *lost_run, int src_len, int seqno)
+{
+	if (src_len != 0) {
+		*lost_run = 0;
+		return 0;
+	}
+	if (seqno == 0) {
+		return 0;
+	}
+	if (*lost_run >= G729_MAX_LOST_RUN) {
+		return 1;
+	}
+	(*lost_run)++;
+	return 0;
+}
 
 /*
  * Decode one Asterisk G.729 voice frame (possibly empty for PLC, or containing
