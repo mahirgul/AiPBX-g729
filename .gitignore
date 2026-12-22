@@ -5,3 +5,5 @@ dist/
 tests/test_codec_g729
 tests/test_codec_g729_asan
 tests/.asan/
+tests/fuzz_g729_decode
+tests/.fuzz/

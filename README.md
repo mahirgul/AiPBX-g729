@@ -196,6 +196,8 @@ g729 reset stats
 sudo apt-get install -y gcc make libc6-dev asterisk-dev
 make test test-asan
 make WERROR=-Werror
+# Fuzz the decoder for 60 s (needs clang and libclang-rt-dev):
+# make fuzz FUZZ_TIME=60
 # Optional CPU-tuned local build (e.g. AVX2):
 # make clean all MARCH=-march=native
 sudo make install
