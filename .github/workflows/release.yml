@@ -78,12 +78,12 @@ jobs:
             exit 1
           fi
 
-          # Verify manifest Asterisk version matches installed asterisk-modules (and gen == 2).
+          # Verify manifest Asterisk version matches installed asterisk-modules (and gen == 3).
           ast_mod_ver="$(dpkg-query -W -f='${Version}' asterisk-modules)"
           man_ver="$(awk -F'\t' '{ print $1; exit }' out/*.manifest)"
           man_gen="$(awk -F'\t' '{ print $6; exit }' out/*.manifest)"
           [ "$man_ver" = "$ast_mod_ver" ] || { echo "manifest version $man_ver != asterisk-modules $ast_mod_ver" >&2; exit 1; }
-          [ "$man_gen" = "2" ] || { echo "unexpected manifest module_gen: $man_gen" >&2; exit 1; }
+          [ "$man_gen" = "3" ] || { echo "unexpected manifest module_gen: $man_gen" >&2; exit 1; }
 
           mod_dir="$(dirname "$(find /usr/lib -name codec_ulaw.so -print -quit)")"
           install -m 0755 "$so" "$mod_dir/codec_g729.so"

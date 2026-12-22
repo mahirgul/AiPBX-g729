@@ -496,6 +496,10 @@ static void test_lost_run_cap(void)
 	}
 	assert(concealed == G729_MAX_LOST_RUN);
 
+	/* A negative length must never reset lost_run or silently skip */
+	assert(g729_core_skip_lost(&run, -1, 32768) == 0);
+	assert(run == G729_MAX_LOST_RUN);
+
 	/* The next received packet ends the run */
 	assert(g729_core_skip_lost(&run, 20, 32768) == 0);
 	assert(run == 0);

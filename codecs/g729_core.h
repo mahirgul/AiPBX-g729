@@ -49,11 +49,11 @@ struct g729_decode_result {
  */
 static inline int g729_core_skip_lost(int *lost_run, int src_len, int seqno)
 {
-	if (src_len != 0) {
+	if (src_len > 0) {
 		*lost_run = 0;
 		return 0;
 	}
-	if (seqno == 0) {
+	if (src_len < 0 || seqno == 0) {
 		return 0;
 	}
 	if (*lost_run >= G729_MAX_LOST_RUN) {
