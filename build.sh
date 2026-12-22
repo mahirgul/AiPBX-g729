@@ -14,7 +14,7 @@
 # against the headers of the same Asterisk package that will load it (asterisk-dev).
 set -euo pipefail
 
-MODULE_GEN=2
+MODULE_GEN=3
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 OUT="$(realpath -m "${1:-$ROOT/out}")"
 mkdir -p "$OUT"

@@ -315,16 +315,23 @@ void postFilter(bcg729DecoderChannelContextStruct *decoderChannelContext, word16
 			/* Compute ∑s(n)^2)/∑sf(n)^2  result shall be in Q10 */
 			/* normalise the numerator on 32 bits */
 			word16_t numeratorShift = unsignedCountLeadingZeros(reconstructedSpeechSquareSum);
-			reconstructedSpeechSquareSum = USHL(reconstructedSpeechSquareSum, numeratorShift); /* reconstructedSpeechSquareSum*2^numeratorShift */
+			if (numeratorShift > 10) {
+				/* Avoid 32-bit left-shift truncation of the denominator when numeratorShift > 10 */
+				uint64_t num = ((uint64_t)reconstructedSpeechSquareSum) << 10;
+				uint64_t q = num / (uint64_t)shortTermFilteredResidualSignalSquareSum;
+				fractionResult = (q > UINT32_MAX) ? UINT32_MAX : (uword32_t)q;
+			} else {
+				reconstructedSpeechSquareSum = USHL(reconstructedSpeechSquareSum, numeratorShift); /* reconstructedSpeechSquareSum*2^numeratorShift */
 
-			/* normalise denominator to get the result directly in Q10 if possible */
-			scaledShortTermFilteredResidualSignalSquareSum = UVSHR32(shortTermFilteredResidualSignalSquareSum, 10-numeratorShift); /* shortTermFilteredResidualSignalSquareSum*2^(numeratorShift-10)*/
-			
-			if (scaledShortTermFilteredResidualSignalSquareSum==0) {/* shift might have sent to zero the denominator */
-				fractionResult = UDIV32(reconstructedSpeechSquareSum, shortTermFilteredResidualSignalSquareSum); /* result in QnumeratorShift */
-				fractionResult = UVSHR32(fractionResult, numeratorShift-10); /* result in Q10 */
-			} else { /* ok denominator is still > 0 */
-				fractionResult = UDIV32(reconstructedSpeechSquareSum, scaledShortTermFilteredResidualSignalSquareSum); /* result in Q10 */
+				/* normalise denominator to get the result directly in Q10 if possible */
+				scaledShortTermFilteredResidualSignalSquareSum = UVSHR32(shortTermFilteredResidualSignalSquareSum, 10-numeratorShift); /* shortTermFilteredResidualSignalSquareSum*2^(numeratorShift-10)*/
+				
+				if (scaledShortTermFilteredResidualSignalSquareSum==0) {/* shift might have sent to zero the denominator */
+					fractionResult = UDIV32(reconstructedSpeechSquareSum, shortTermFilteredResidualSignalSquareSum); /* result in QnumeratorShift */
+					fractionResult = UVSHR32(fractionResult, numeratorShift-10); /* result in Q10 */
+				} else { /* ok denominator is still > 0 */
+					fractionResult = UDIV32(reconstructedSpeechSquareSum, scaledShortTermFilteredResidualSignalSquareSum); /* result in Q10 */
+				}
 			}
 			/* now compute current Gain =  Sqrt((∑s(n)^2)/∑sf(n)^2 ) */
 			/* g729Sqrt_Q0Q7(Q0)->Q7, by giving a Q10 as input, output is in Q12 */
