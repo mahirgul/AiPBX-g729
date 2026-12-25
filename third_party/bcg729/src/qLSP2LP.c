@@ -51,10 +51,10 @@ void qLSP2LP(word16_t qLSP[], word16_t LP[])
 	/* compute the LP coefficients */
 	/* fx[0] is not needed anymore, acces the f1 and f2 buffers via the fp1 and fp2 pointers */
 	for (i=0; i<5; i++) {
-		/* i in [0,5[ : LP[i] = (f1[i] + f2[i])/2 */
-		LP[i] = PSHR(ADD32(fp1[i], fp2[i]),13); /* f1 and f2 in Q24, LP in Q12 */
+		/* i in [0,5[ : LP[i] = (f1[i] + f2[i])/2 (saturate to prevent int16 wraparound & unstable filter) */
+		LP[i] = (word16_t)SATURATE(PSHR(ADD32(fp1[i], fp2[i]),13), MAXINT16); /* f1 and f2 in Q24, LP in Q12 */
 		/* i in [5,9[ : LP[i] = (f1[9-i] - f2[9-i])/2 */
-		LP[9-i] = PSHR(SUB32(fp1[i], fp2[i]),13); /* f1 and f2 in Q24, LP in Q12 */
+		LP[9-i] = (word16_t)SATURATE(PSHR(SUB32(fp1[i], fp2[i]),13), MAXINT16); /* f1 and f2 in Q24, LP in Q12 */
 	}
 	return;
 }

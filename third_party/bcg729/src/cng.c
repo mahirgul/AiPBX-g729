@@ -255,6 +255,9 @@ void decodeSIDframe(bcg729CNGChannelContextStruct *CNGChannelContext, uint8_t pr
 	/* if this is a SID frame, decode received parameters */
 	if (bitStream!=NULL) {
 		if (rfc3389PayloadFlag) {
+			if (bitStreamLength < 1) {
+				return;
+			}
 			int j;
 			word32_t LPCoefficients[NB_LSP_COEFF+1]; /* in Q4.27 */
 			word16_t LPCoefficientsQ12[NB_LSP_COEFF]; /* in Q12 */

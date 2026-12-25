@@ -113,15 +113,19 @@ static int lintog729_new(struct ast_trans_pvt *pvt)
 {
 	struct g729_enc_pvt *state = pvt->pvt;
 
+	/* Increment active counter BEFORE init so a concurrent unload_module()
+	 * can never observe 0 while a channel thread is inside newpvt.
+	 */
+	active_inc(&g729_stats.active_encoders);
 	/* VAD disabled (0): Asterisk expects continuous 10-byte frames unless
 	 * Annex B DTX is explicitly negotiated and paced by the channel driver.
 	 */
 	state->enc = initBcg729EncoderChannel(0);
 	if (!state->enc) {
+		active_dec(&g729_stats.active_encoders);
 		ast_log(LOG_ERROR, "Failed to allocate Bcg729 encoder channel\n");
 		return -1;
 	}
-	active_inc(&g729_stats.active_encoders);
 	return 0;
 }
 
@@ -129,12 +133,13 @@ static int g729tolin_new(struct ast_trans_pvt *pvt)
 {
 	struct g729_dec_pvt *state = pvt->pvt;
 
+	active_inc(&g729_stats.active_decoders);
 	state->dec = initBcg729DecoderChannel();
 	if (!state->dec) {
+		active_dec(&g729_stats.active_decoders);
 		ast_log(LOG_ERROR, "Failed to allocate Bcg729 decoder channel\n");
 		return -1;
 	}
-	active_inc(&g729_stats.active_decoders);
 	return 0;
 }
 
@@ -469,11 +474,10 @@ static int unload_module(void)
 	 */
 	enc = active_load(&g729_stats.active_encoders);
 	dec = active_load(&g729_stats.active_decoders);
-	if (enc > 0 || dec > 0) {
+	if (enc > 0 || dec > 0 || unreg_lin != 0 || unreg_g729 != 0) {
 		ast_log(LOG_WARNING,
-			"Aborting codec_g729 unload: translator became active during teardown "
-			"(encoders=%" PRIu64 ", decoders=%" PRIu64 ")\n",
-			enc, dec);
+			"Aborting codec_g729 unload (encoders=%" PRIu64 ", decoders=%" PRIu64 ", unreg_lin=%d, unreg_g729=%d)\n",
+			enc, dec, unreg_lin, unreg_g729);
 		if (unreg_g729 == 0 && ast_register_translator(&g729tolin)) {
 			ast_log(LOG_ERROR, "Failed to re-register g729tolin after aborted unload\n");
 		}
@@ -484,7 +488,7 @@ static int unload_module(void)
 	}
 
 	ast_cli_unregister_multiple(cli_g729, ARRAY_LEN(cli_g729));
-	return unreg_lin | unreg_g729;
+	return 0;
 }
 
 AST_MODULE_INFO(ASTERISK_GPL_KEY, AST_MODFLAG_DEFAULT,

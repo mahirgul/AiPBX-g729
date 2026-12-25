@@ -886,6 +886,42 @@ static void test_steady_tone_taming_and_lp_overflow(void)
 	}
 }
 
+static void test_qlsp2lp_saturation_and_postfilter_rh0_safety(void)
+{
+	/* Sweep repeated 10-byte frames across all 128 L1 codebook indices and extreme
+	 * L2/L3 combinations that previously wrapped qLSP2LP int16_t LP coefficients and
+	 * overflowed 32-bit rh0 in postFilter (SIGFPE division-by-zero risk).
+	 */
+	bcg729DecoderChannelContextStruct *dec = initBcg729DecoderChannel();
+	int16_t out_pcm[80];
+	unsigned int l1, l2;
+	assert(dec != NULL);
+
+	for (l1 = 0; l1 < 128; l1++) {
+		for (l2 = 0; l2 < 32; l2++) {
+			uint8_t frame[10];
+			int rep;
+			/* Pack L0=1, L1=l1 (7 bits), L2=l2 (5 bits), L3=l2 (5 bits), max excitation bits */
+			frame[0] = (uint8_t)(0x80u | (l1 & 0x7fu));
+			frame[1] = (uint8_t)(((l2 & 0x1fu) << 3) | ((l2 >> 2) & 0x07u));
+			frame[2] = (uint8_t)(((l2 & 0x03u) << 6) | 0x3fu);
+			memset(frame + 3, 0xff, 7);
+			for (rep = 0; rep < 4; rep++) {
+				bcg729Decoder(dec, frame, 10, 0, 0, 0, out_pcm);
+			}
+		}
+	}
+
+	/* Defense-in-depth: 0-byte RFC3389 SID and erasure+SID with non-NULL bitstream must not crash/UB */
+	{
+		uint8_t dummy[2] = { 0x10, 0x20 };
+		bcg729Decoder(dec, dummy, 0, 0, 1, 1, out_pcm);
+		bcg729Decoder(dec, dummy, 2, 1, 1, 0, out_pcm);
+	}
+
+	closeBcg729DecoderChannel(dec);
+}
+
 int main(void)
 {
 	test_roundtrip_speech();
@@ -900,6 +936,7 @@ int main(void)
 	test_bcg729_dsp_regressions();
 	test_adversarial_fuzz();
 	test_steady_tone_taming_and_lp_overflow();
+	test_qlsp2lp_saturation_and_postfilter_rh0_safety();
 	printf("All G.729 core, Bcg729 1.1.2 regression, interop & fuzz tests passed.\n");
 	return 0;
 }
