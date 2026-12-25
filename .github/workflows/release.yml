@@ -39,7 +39,7 @@ jobs:
             > /etc/apt/apt.conf.d/80retries
           if ! apt-get update -qq; then
             if [ "$(dpkg --print-architecture)" = "amd64" ]; then
-              sed -i -E 's#https?://(archive|security)\.ubuntu\.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g' \
+              sed -i -E 's#https?://archive\.ubuntu\.com/ubuntu#https://azure.archive.ubuntu.com/ubuntu#g' \
                 /etc/apt/sources.list.d/*.sources /etc/apt/sources.list 2>/dev/null || true
             fi
             apt-get update -qq
@@ -184,7 +184,7 @@ jobs:
             > /etc/apt/apt.conf.d/80retries
           if ! apt-get update -qq; then
             if [ "$(dpkg --print-architecture)" = "amd64" ]; then
-              sed -i -E 's#https?://(archive|security)\.ubuntu\.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g' \
+              sed -i -E 's#https?://archive\.ubuntu\.com/ubuntu#https://azure.archive.ubuntu.com/ubuntu#g' \
                 /etc/apt/sources.list.d/*.sources /etc/apt/sources.list 2>/dev/null || true
             fi
             apt-get update -qq

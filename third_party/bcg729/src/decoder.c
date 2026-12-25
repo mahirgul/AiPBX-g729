@@ -164,11 +164,9 @@ void bcg729Decoder(bcg729DecoderChannelContextStruct *decoderChannelContext, con
 	/* 1-> L1 (5 bits)             */
 	/* 2-> L2 (4 bits)             */
 	/* 3-> Gain (5 bits)           */
-	if (bitStream!=NULL) { /* bitStream might be null in case of frameErased (which shall be set in the appropriated flag)*/
-		if (SIDFrameFlag == 0) {
-			parametersBitStream2Array(bitStream, parameters);
-		}
-	} else { /* avoid compiler complaining for non inizialazed use of variable */
+	if (bitStream!=NULL && SIDFrameFlag == 0) { /* bitStream might be null in case of frameErased (which shall be set in the appropriated flag)*/
+		parametersBitStream2Array(bitStream, parameters);
+	} else { /* always zero-initialize parameters to prevent uninitialized reads if erasure flips SIDFrameFlag */
 		for (i=0; i<NB_PARAMETERS; i++) {
 			parameters[i]=0;
 		}
